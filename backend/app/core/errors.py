@@ -30,6 +30,10 @@ ERROR_HTTP_STATUS: dict[str, int] = {
     "order_not_cancellable": 409,
     "invalid_quantity": 422,
     "identity_invalid": 401,
+    # Registered in phase 2: signup and the public eval token endpoint need codes
+    # for a taken address and for the per client rate limit.
+    "email_taken": 409,
+    "rate_limited": 429,
     # Added deliberately in phase 1 review: a malformed or unknown request field is a
     # client error, never a 500, so request validation and filter guards share one code.
     "validation_error": 422,

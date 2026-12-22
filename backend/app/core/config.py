@@ -41,7 +41,9 @@ class Settings(BaseSettings):
     db_echo: bool = False
 
     jwt_secret: str = Field(min_length=32)
-    jwt_algorithm: str = "HS256"
+    # Pinned to one algorithm: a changed environment value must fail at startup
+    # instead of silently accepting tokens signed some other way.
+    jwt_algorithm: Literal["HS256"] = "HS256"
     jwt_issuer: str = "twiggy"
     jwt_audience: str = "twiggy-api"
     access_token_ttl_minutes: int = 1440
@@ -67,6 +69,8 @@ class Settings(BaseSettings):
     dataset_dir: str = "../dataset"
     seed_on_startup: bool = False
     eval_token_rate_limit: int = 30
+    # Comma separated proxy addresses whose X-Forwarded-For header may be believed.
+    trusted_proxy_ips: str = ""
 
     @field_validator("database_url", "test_database_url")
     @classmethod
@@ -90,6 +94,13 @@ class Settings(BaseSettings):
     def cors_origin_list(self) -> list[str]:
         """Split the comma separated origin list once, for the CORS middleware."""
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def trusted_proxy_ip_set(self) -> frozenset[str]:
+        """Parse the trusted proxy list once per call; empty means trust no header."""
+        return frozenset(
+            entry.strip() for entry in self.trusted_proxy_ips.split(",") if entry.strip()
+        )
 
     @property
     def is_test(self) -> bool:

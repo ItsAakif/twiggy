@@ -45,7 +45,6 @@ DIET_ALIASES: dict[str, Diet] = {
     "eggetarian": "eggetarian",
     "eggitarian": "eggetarian",
     "vegetarian": "veg",
-    "vegan": "veg",
 }
 
 

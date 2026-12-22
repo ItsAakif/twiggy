@@ -1,9 +1,9 @@
 """FastAPI application factory for the Twiggy commerce API.
 
 Why a factory: tests build the app with their own settings and override the
-session dependency, while production builds it once at import. Auth, the MCP
-mount and the agent router are added by later phases; this module stays small
-enough to read in one screen.
+session dependency, while production builds it once at import. The MCP mount and
+the agent router are added by later phases; this module stays small enough to
+read in one screen.
 """
 
 from __future__ import annotations
@@ -21,6 +21,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.commerce.router import router as catalog_router
+from app.core import security
+from app.core.auth import profile_router
+from app.core.auth import router as auth_router
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.errors import (
@@ -28,6 +31,7 @@ from app.core.errors import (
     app_error_handler,
     request_validation_error_handler,
 )
+from app.core.eval_token import router as eval_token_router
 from app.core.logging import configure_logging, get_logger
 
 APP_VERSION = "0.1.0"
@@ -81,7 +85,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.add_exception_handler(AppError, app_error_handler)
     application.add_exception_handler(RequestValidationError, request_validation_error_handler)
+    # The identity rejection is an AppError that must also carry the bearer challenge.
+    application.add_exception_handler(security.IdentityInvalid, security.identity_invalid_handler)
     application.include_router(catalog_router)
+    application.include_router(auth_router)
+    application.include_router(profile_router)
+    application.include_router(eval_token_router)
 
     async def health(session: AsyncSession = Depends(get_session)) -> JSONResponse:
         """Public liveness probe; the database round trip decides the answer."""

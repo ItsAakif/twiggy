@@ -137,9 +137,13 @@ class SetQuantityRequest(StrictModel):
 
 
 class PlaceOrderRequest(StrictModel):
-    """Only a confirmation id, because every other input must come from the token."""
+    """Only a confirmation id, because every other input must come from the token.
 
-    confirmation_id: str = Field(min_length=8, max_length=64)
+    The field is optional so the service, not the schema, decides the answer: a
+    missing id is confirmation_required and an unusable one is confirmation_not_found.
+    """
+
+    confirmation_id: str | None = Field(default=None, max_length=64)
 
 
 class CancelOrderRequest(StrictModel):
@@ -152,6 +156,7 @@ class AppliedFilters(BaseModel):
     """Echo of what the server actually applied, including resolved ETA constants."""
 
     city: str
+    city_resolution: str = "exact"
     cuisine: str | None = None
     diet: str | None = None
     veg: bool = False

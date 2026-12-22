@@ -26,6 +26,7 @@ from sqlalchemy.pool import NullPool
 from app.core.clock import FrozenClock, reset_clock, set_clock
 from app.core.config import Settings
 from app.core.db import get_session
+from app.core.eval_token import LIMITER_STATE_ATTR, EvalTokenRateLimiter
 from app.main import create_app
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -247,3 +248,56 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://twiggy.test") as http:
         yield http
+
+
+SignupUser = Callable[..., Awaitable[dict[str, Any]]]
+EvalUser = Callable[..., Awaitable[dict[str, Any]]]
+
+DEFAULT_TEST_PASSWORD = "correct-horse-9"
+
+
+@pytest.fixture
+def signup_user(client: httpx.AsyncClient) -> SignupUser:
+    """Sign a user up over HTTP and return the token with ready to use bearer headers."""
+
+    async def _signup(**profile: Any) -> dict[str, Any]:
+        email = profile.pop("email", f"user-{uuid.uuid4().hex[:12]}@example.com")
+        password = profile.pop("password", DEFAULT_TEST_PASSWORD)
+        payload: dict[str, Any] = {"email": email, "password": password, **profile}
+        response = await client.post("/api/auth/signup", json=payload)
+        assert response.status_code == 201, response.text
+        token = response.json()["token"]
+        return {
+            "email": email,
+            "password": password,
+            "token": token,
+            "headers": {"Authorization": f"Bearer {token}"},
+            "payload": payload,
+        }
+
+    return _signup
+
+
+@pytest.fixture
+def eval_user(client: httpx.AsyncClient) -> EvalUser:
+    """Ask for an eval token over HTTP, the same way the MCP evaluators will."""
+
+    async def _eval(**profile: Any) -> dict[str, Any]:
+        response = await client.post("/api/eval/token", json=profile)
+        assert response.status_code == 200, response.text
+        token = response.json()["token"]
+        return {"token": token, "headers": {"Authorization": f"Bearer {token}"}}
+
+    return _eval
+
+
+@pytest.fixture
+def eval_limiter(app: FastAPI) -> Any:
+    """Install a fresh limiter on this app so a burst never leaks into another test.
+
+    It starts at the configured ceiling; a test lowers ``limit`` to prove the block
+    without spending thirty requests.
+    """
+    limiter = EvalTokenRateLimiter(limit=app.state.settings.eval_token_rate_limit)
+    setattr(app.state, LIMITER_STATE_ATTR, limiter)
+    return limiter

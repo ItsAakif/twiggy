@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.commerce import restaurants
 from app.commerce.schemas import DishQuery, RestaurantQuery, UserContext
+from app.core.enums import normalize_diet
 from app.core.errors import AppError
 
 BENGALURU_LAT = 12.9716
@@ -423,3 +424,79 @@ async def test_dishes_filter_by_restaurant_id(
     assert result.total == 25
     assert {dish.restaurant_id for dish in result.dishes} == {"R001"}
     assert result.applied_filters.restaurant_id == "R001"
+
+
+async def test_city_alias_filter_returns_the_canonical_city(
+    seeded_db: None, client: Any
+) -> None:
+    """Why: the filter and the echo used to disagree, so an alias returned nothing."""
+    response = await client.get("/api/restaurants", params={"city": "bangalore"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["restaurants"]
+    assert body["applied_filters"]["city"] == "Bengaluru"
+    assert body["applied_filters"]["city_resolution"] == "alias"
+    assert {hit["city"] for hit in body["restaurants"]} == {"Bengaluru"}
+
+
+async def test_city_exact_filter_behaves_as_before(seeded_db: None, client: Any) -> None:
+    response = await client.get("/api/restaurants", params={"city": "Bengaluru"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["restaurants"]
+    assert body["applied_filters"]["city"] == "Bengaluru"
+    assert body["applied_filters"]["city_resolution"] == "exact"
+    assert {hit["city"] for hit in body["restaurants"]} == {"Bengaluru"}
+
+
+async def test_unknown_city_filter_returns_an_empty_page(
+    seeded_db: None, client: Any
+) -> None:
+    response = await client.get("/api/restaurants", params={"city": "Atlantis"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["restaurants"] == []
+    assert body["total"] == 0
+    assert body["applied_filters"]["city"] == "Atlantis"
+    assert body["applied_filters"]["city_resolution"] == "fallback"
+
+
+async def test_dish_search_applies_the_same_city_rule(
+    seeded_db: None, client: Any
+) -> None:
+    aliased = await client.get("/api/dishes", params={"city": "bangalore"})
+    assert aliased.status_code == 200
+    assert aliased.json()["dishes"]
+    assert aliased.json()["applied_filters"]["city"] == "Bengaluru"
+    assert aliased.json()["applied_filters"]["city_resolution"] == "alias"
+    unknown = await client.get("/api/dishes", params={"city": "Atlantis"})
+    assert unknown.status_code == 200
+    assert unknown.json()["dishes"] == []
+    assert unknown.json()["applied_filters"]["city"] == "Atlantis"
+    assert unknown.json()["applied_filters"]["city_resolution"] == "fallback"
+
+
+async def test_diet_filter_rejects_the_retired_vegan_alias(
+    seeded_db: None, client: Any
+) -> None:
+    response = await client.get("/api/restaurants", params={"diet": "vegan"})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_diet_filter_still_accepts_the_plan_aliases(
+    seeded_db: None, client: Any
+) -> None:
+    response = await client.get("/api/restaurants", params={"diet": "non-veg"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["restaurants"]
+    assert body["applied_filters"]["diet"] == "nonveg"
+
+
+def test_normalize_diet_rejects_vegan_and_keeps_the_plan_aliases() -> None:
+    with pytest.raises(ValueError):
+        normalize_diet("vegan")
+    assert normalize_diet("non-veg") == "nonveg"
+    assert normalize_diet("egg") == "eggetarian"
+    assert normalize_diet("vegetarian") == "veg"

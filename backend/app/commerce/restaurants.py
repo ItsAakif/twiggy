@@ -9,7 +9,7 @@ twiggy_eta_minutes so the database and the Python ETA cannot diverge.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -94,13 +94,34 @@ class RestaurantRow:
 
 @dataclass(frozen=True, slots=True)
 class CatalogContext:
-    """Resolved location for one catalog request: which city and which coordinates."""
+    """Resolved location for one catalog request: which city, coordinates and filter."""
 
     city: str
     lat: float
     lng: float
     avg_speed_kmh: float
     handling_buffer_minutes: float
+    # None means no city filter at all, which is the profile-only default.
+    city_filter: str | None = None
+    city_resolution: CityResolutionKind = "exact"
+
+
+CityResolutionKind = Literal["exact", "alias", "fallback"]
+
+
+@dataclass(frozen=True, slots=True)
+class CityResolution:
+    """How one requested city resolved, including the raw string a profile should store.
+
+    Why the raw string: the plan stores what the caller asked for and resolves it
+    again on every read, so saving a profile can never silently rewrite an address.
+    """
+
+    requested: str
+    city: str
+    lat: float
+    lng: float
+    kind: CityResolutionKind
 
 
 def normalize_sort(sort: str | None) -> str:
@@ -112,6 +133,19 @@ def normalize_sort(sort: str | None) -> str:
 
 def _normalize_city_key(value: str) -> str:
     return " ".join(value.strip().lower().split())
+
+
+def clean_city_input(requested: str | None) -> str:
+    """Collapse whitespace without touching case, so the stored city reads as asked."""
+    return " ".join(requested.split()) if requested else ""
+
+
+def _default_city(cities: list[CityView]) -> CityView:
+    """The documented fallback centre, Bengaluru, else the first seeded city."""
+    for city in cities:
+        if _normalize_city_key(city.name) == "bengaluru":
+            return city
+    return cities[0]
 
 
 async def list_cities(session: AsyncSession) -> list[CityView]:
@@ -131,21 +165,62 @@ async def resolve_city_centre(session: AsyncSession, requested: str | None) -> C
     """Match a city name (or a known alias) to its centre, defaulting to Bengaluru.
 
     Why never fail: an unknown city must return an empty result set, not a 500, so
-    the coordinates fall back to a documented centre.
+    the coordinates fall back to a documented centre. It shares one implementation
+    with resolve_city so the centre and the catalog filter can never disagree.
+    """
+    resolution = await resolve_city(session, requested)
+    cities = await list_cities(session)
+    if not cities:
+        raise AppError("cities_unavailable", "the cities table is empty")
+    target = _normalize_city_key(resolution.city)
+    for city in cities:
+        if _normalize_city_key(city.name) == target:
+            return city
+    return _default_city(cities)
+
+
+async def resolve_city(session: AsyncSession, requested: str | None) -> CityResolution:
+    """Resolve a requested city as exact match, then alias, then the default centre.
+
+    Why this shape: profiles store the raw requested string and report how it
+    resolved, so an unknown city still gets working coordinates without its name
+    being overwritten, and a catalog query for that user resolves the same way.
     """
     cities = await list_cities(session)
     if not cities:
         raise AppError("cities_unavailable", "the cities table is empty")
-    if requested:
-        key = _normalize_city_key(requested)
-        target = CITY_ALIASES.get(key, key)
+    default = _default_city(cities)
+    raw = clean_city_input(requested)
+    if raw:
+        key = _normalize_city_key(raw)
         for city in cities:
-            if _normalize_city_key(city.name) == target:
-                return city
-    for city in cities:
-        if _normalize_city_key(city.name) == "bengaluru":
-            return city
-    return cities[0]
+            if _normalize_city_key(city.name) == key:
+                return CityResolution(
+                    requested=raw, city=city.name, lat=city.lat, lng=city.lng, kind="exact"
+                )
+        target = CITY_ALIASES.get(key)
+        if target is not None:
+            for city in cities:
+                if _normalize_city_key(city.name) == target:
+                    return CityResolution(
+                        requested=raw, city=city.name, lat=city.lat, lng=city.lng, kind="alias"
+                    )
+        return CityResolution(
+            requested=raw,
+            city=default.name,
+            lat=default.lat,
+            lng=default.lng,
+            kind="fallback",
+        )
+    # No city was requested, so the stored value is the default name itself and
+    # every later read resolves it as an exact match.
+    return CityResolution(
+        requested=default.name,
+        city=default.name,
+        lat=default.lat,
+        lng=default.lng,
+        kind="exact",
+    )
 
 
 async def resolve_catalog_context(
@@ -154,15 +229,37 @@ async def resolve_catalog_context(
     query: RestaurantQuery,
     user: UserContext | None = None,
 ) -> CatalogContext:
-    """Decide the coordinates used for ETA: explicit lat/lng, else the profile, else the city centre."""
+    """Decide the coordinates used for ETA and the city the SQL filters on.
+
+    Why resolve the filter: the alias map is the only place that knows bangalore is
+    Bengaluru, so filtering on the raw string made the filter and the applied filter
+    echo disagree and silently returned nothing. An exact or alias city filters on
+    the canonical name; an unknown one filters on what was asked, which honestly
+    yields no rows instead of another city's restaurants. The profile city only
+    supplies coordinates, so it does not narrow the result set on its own.
+    """
     reported_city = query.city or (user.city if user is not None else None)
-    centre = await resolve_city_centre(session, reported_city)
+    resolution = await resolve_city(session, reported_city)
     speed, buffer = eta_constants()
+    echo_city = (
+        resolution.requested if resolution.kind == "fallback" else resolution.city
+    )
+    city_filter = None
+    if query.city:
+        city_filter = (
+            resolution.requested if resolution.kind == "fallback" else resolution.city
+        )
     if query.lat is not None and query.lng is not None:
-        return CatalogContext(centre.name, query.lat, query.lng, speed, buffer)
+        return CatalogContext(
+            echo_city, query.lat, query.lng, speed, buffer, city_filter, resolution.kind
+        )
     if user is not None and user.user_id is not None:
-        return CatalogContext(centre.name, user.lat, user.lng, speed, buffer)
-    return CatalogContext(centre.name, centre.lat, centre.lng, speed, buffer)
+        return CatalogContext(
+            echo_city, user.lat, user.lng, speed, buffer, city_filter, resolution.kind
+        )
+    return CatalogContext(
+        echo_city, resolution.lat, resolution.lng, speed, buffer, city_filter, resolution.kind
+    )
 
 
 async def load_restaurant_row(session: AsyncSession, restaurant_id: str) -> RestaurantRow:
@@ -246,9 +343,9 @@ def _scoped_sql(
     if query.restaurant_id:
         clauses.append("r.id = :restaurant_id")
         params["restaurant_id"] = query.restaurant_id
-    if query.city:
+    if context.city_filter:
         clauses.append("r.city ILIKE :city_filter")
-        params["city_filter"] = query.city.strip()
+        params["city_filter"] = context.city_filter
     if query.cuisine:
         clauses.append("r.cuisine ILIKE :cuisine_filter")
         params["cuisine_filter"] = query.cuisine.strip()
@@ -304,6 +401,7 @@ def _applied_filters(
     """Echo exactly what the server applied, including the resolved ETA constants."""
     return AppliedFilters(
         city=context.city,
+        city_resolution=context.city_resolution,
         cuisine=query.cuisine,
         diet=query.diet,
         veg=query.veg,

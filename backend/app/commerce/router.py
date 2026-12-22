@@ -1,8 +1,8 @@
-"""Phase 1 catalog routes, the read-only surface the frontend and evals consume.
+"""REST surface for the catalogue and, since phase 2, the authenticated writes.
 
-Why so little here: cart, confirmation and order routes arrive in phase 2 with
-bearer auth, and they will call the same services this router calls, so the
-routes stay thin and every rule lives in app.commerce or app.guardrails.
+Why thin routes: every rule already lives in app.commerce and app.guardrails, so
+these handlers only resolve identity from the bearer token and hand the service
+the value it needs, which keeps REST and the MCP tools on one code path.
 """
 
 from __future__ import annotations
@@ -13,20 +13,31 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.commerce import restaurants
+from app.commerce import carts, confirmations, orders, restaurants
 from app.commerce.schemas import (
     CATALOG_LIMIT_DEFAULT,
     CATALOG_LIMIT_MAX,
+    AddItemRequest,
+    CancelOrderRequest,
+    CartView,
     CitiesResponse,
+    ConfirmationView,
     DishQuery,
     DishSearchResponse,
     MenuResponse,
+    OrderView,
+    PlaceOrderRequest,
     RestaurantHit,
     RestaurantQuery,
     RestaurantSearchResponse,
+    SetQuantityRequest,
 )
+from app.core import security
 from app.core.db import get_session
 from app.core.errors import AppError, validation_details
+
+ORDER_LIMIT_DEFAULT = 20
+ORDER_LIMIT_MAX = 50
 
 router = APIRouter(prefix="/api", tags=["catalog"])
 
@@ -123,3 +134,106 @@ async def search_dishes(session: SessionDep, query: CatalogQueryDep) -> DishSear
     """Dish level search, each dish carrying its own ETA and diet markers."""
     dish_query = DishQuery(**query.model_dump())
     return await restaurants.search_dishes(session, query=dish_query)
+
+
+@router.get("/cart", response_model=CartView)
+async def view_cart(session: SessionDep, user: security.CurrentUser) -> CartView:
+    """The caller's active cart; an empty cart is a normal answer, never an error."""
+    return await carts.get_cart(session, user=user)
+
+
+@router.post("/cart/items", response_model=CartView)
+async def add_cart_item(
+    payload: AddItemRequest, session: SessionDep, user: security.CurrentUser
+) -> CartView:
+    """Add or set a line; guardrail refusals travel back as the canonical envelope."""
+    return await carts.add_item(
+        session,
+        user=user,
+        dish_id=payload.dish_id,
+        quantity=payload.quantity,
+        set_quantity=payload.set_quantity,
+        replace_cart=payload.replace_cart,
+    )
+
+
+@router.patch("/cart/items/{dish_id}", response_model=CartView)
+async def set_cart_item_quantity(
+    dish_id: str,
+    payload: SetQuantityRequest,
+    session: SessionDep,
+    user: security.CurrentUser,
+) -> CartView:
+    """Set one line's quantity, where 0 removes it, which keeps editing on one route."""
+    return await carts.set_cart_item_quantity(
+        session, user=user, dish_id=dish_id, quantity=payload.quantity
+    )
+
+
+@router.delete("/cart/items/{dish_id}", response_model=CartView)
+async def delete_cart_item(
+    dish_id: str, session: SessionDep, user: security.CurrentUser
+) -> CartView:
+    """Remove one line; removing an absent line is a no-op so clients can retry."""
+    return await carts.remove_item(session, user=user, dish_id=dish_id)
+
+
+@router.delete("/cart", response_model=CartView)
+async def delete_cart(session: SessionDep, user: security.CurrentUser) -> CartView:
+    """Empty the cart and drop its restaurant binding so any restaurant may follow."""
+    return await carts.clear_cart(session, user=user)
+
+
+@router.post("/orders/preview", response_model=ConfirmationView)
+async def preview_order(
+    session: SessionDep, user: security.CurrentUser
+) -> ConfirmationView:
+    """Price the cart and mint the single use confirmation id place_order requires."""
+    return await confirmations.preview_order(session, user=user)
+
+
+@router.post("/orders", response_model=OrderView, status_code=201)
+async def place_order(
+    session: SessionDep,
+    user: security.CurrentUser,
+    payload: PlaceOrderRequest | None = None,
+) -> OrderView:
+    """Place the order behind a valid confirmation id; the service enforces the gate.
+
+    The body is optional on purpose: a missing id must answer confirmation_required
+    from the confirmation service, not a schema error from the request layer.
+    """
+    confirmation_id = payload.confirmation_id if payload is not None else None
+    return await orders.place_order(
+        session, user=user, confirmation_id=confirmation_id or ""
+    )
+
+
+@router.get("/orders", response_model=list[OrderView])
+async def list_orders(
+    session: SessionDep,
+    user: security.CurrentUser,
+    limit: Annotated[int, Query(ge=1, le=ORDER_LIMIT_MAX)] = ORDER_LIMIT_DEFAULT,
+) -> list[OrderView]:
+    """The caller's recent orders, newest first, for history and preference memory."""
+    return await orders.list_orders(session, user=user, limit=limit)
+
+
+@router.get("/orders/{order_id}", response_model=OrderView)
+async def track_order(
+    order_id: str, session: SessionDep, user: security.CurrentUser
+) -> OrderView:
+    """Computed status for one of the caller's orders; a foreign id is a 404."""
+    return await orders.track_order(session, user=user, order_id=order_id)
+
+
+@router.post("/orders/{order_id}/cancel", response_model=OrderView)
+async def cancel_order(
+    order_id: str,
+    session: SessionDep,
+    user: security.CurrentUser,
+    payload: CancelOrderRequest | None = None,
+) -> OrderView:
+    """Cancel while the simulator has not dispatched the order yet."""
+    reason = payload.reason if payload is not None else None
+    return await orders.cancel_order(session, user=user, order_id=order_id, reason=reason)
