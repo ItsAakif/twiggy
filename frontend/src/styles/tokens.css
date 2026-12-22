@@ -1,0 +1,61 @@
+/* Design tokens, transcribed from the approved DESIGN.md (light theme only for
+   Round 2, per the owner decision). Components reference these custom properties
+   and nothing else, so a value change happens in one place. */
+
+:root {
+  /* Color roles. Pairings used below are the WCAG AA pairs computed in DESIGN.md. */
+  --color-brand: #fc8019; /* identity uses only: logo mark, active step fill */
+  --color-on-brand: #282c3f; /* on brand fill, 5.41:1 */
+  --color-brand-ink: #b84e00; /* orange text on light surfaces, 5.09:1 on white */
+  --color-action: #b84e00; /* primary button fill */
+  --color-action-hover: #9e4200;
+  --color-on-action: #ffffff; /* on action, 5.09:1 */
+  --color-rating: #1b7a4b;
+  --color-on-rating: #ffffff; /* 5.34:1 */
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f9f9f9;
+  --color-surface-brand-tint: #fdf0e7;
+  --color-ink: #282c3f; /* 13.80:1 on surface */
+  --color-on-ink: #ffffff;
+  --color-muted: #686b78; /* 5.30:1 on surface, 5.03:1 on subtle */
+  --color-border: #e9e9eb; /* decorative separation only, never a control boundary */
+  --color-border-control: #767b8c; /* interactive boundaries, 4.22:1 on surface */
+  --color-accent: #267e3e; /* veg text and icons, 5.08:1 on surface */
+  --color-on-accent: #ffffff;
+  --color-nonveg: #b91c1c; /* 6.47:1 on surface */
+  --color-allergen: #b45309; /* 5.02:1 on surface, 4.77:1 on subtle */
+
+  /* Typefaces. Inter for UI and data, Plus Jakarta Sans for display headings. */
+  --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Spacing, 4px base grid. */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-base: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+
+  /* Radii. sm badges and markers, md controls, lg containers, xl bubbles,
+     full pills only for chips and status pills. */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  /* Motion, 100 to 300ms, functional state changes only. */
+  --motion-state: 100ms;
+  --motion-enter: 250ms;
+  --motion-exit: 150ms;
+  --motion-cart: 200ms;
+  --ease-enter: cubic-bezier(0.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 1, 1);
+
+  /* Elevation, reserved for floating layers. */
+  --shadow-1: 0 1px 2px rgba(40, 44, 63, 0.08);
+  --shadow-2: 0 8px 24px rgba(40, 44, 63, 0.16);
+}
