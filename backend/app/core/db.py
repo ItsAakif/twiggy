@@ -44,13 +44,19 @@ async_session_maker: async_sessionmaker[AsyncSession] = async_sessionmaker(
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:
-    """Yield a session per request and roll back whatever the request left open."""
+    """Yield a session per request, committing on success and rolling back on error.
+
+    Why commit here: services never commit, so without this an accepted write would
+    be silently discarded when the request ends.
+    """
     async with async_session_maker() as session:
         try:
             yield session
         except Exception:
             await session.rollback()
             raise
+        else:
+            await session.commit()
 
 
 async def init_db() -> None:

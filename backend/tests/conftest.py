@@ -12,17 +12,21 @@ import socket
 import subprocess
 import sys
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.core.clock import FrozenClock, reset_clock, set_clock
 from app.core.config import Settings
+from app.core.db import get_session
+from app.main import create_app
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 SEED_SCRIPT = BACKEND_DIR.parent / "dataset" / "seed.py"
@@ -216,3 +220,30 @@ def block_outbound_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(socket.socket, "connect", guarded_connect)
     monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
+
+
+@pytest.fixture
+def app(settings: Settings, db_session: AsyncSession) -> Iterator[FastAPI]:
+    """Build the real app and point its session dependency at the test transaction.
+
+    Why the override: app.core.db creates its engine from the development .env at
+    import time, so without it the app would never see the migrated test database.
+    """
+    application = create_app(settings)
+
+    async def _session_override() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
+    application.dependency_overrides[get_session] = _session_override
+    try:
+        yield application
+    finally:
+        application.dependency_overrides.clear()
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    """HTTP client that calls the ASGI app in process, so tests never open a socket."""
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://twiggy.test") as http:
+        yield http

@@ -30,9 +30,37 @@ ERROR_HTTP_STATUS: dict[str, int] = {
     "order_not_cancellable": 409,
     "invalid_quantity": 422,
     "identity_invalid": 401,
+    # Added deliberately in phase 1 review: a malformed or unknown request field is a
+    # client error, never a 500, so request validation and filter guards share one code.
+    "validation_error": 422,
+    # Internal anomalies that used to fall through to the default status. The active
+    # cart is a write path guarantee, so failing to create it is a server fault.
+    "cart_unavailable": 500,
+    # Reference data missing means the service cannot answer yet, not that a client erred.
+    "cities_unavailable": 503,
+    "internal_error": 500,
 }
 
 DEFAULT_ERROR_HTTP_STATUS = 500
+
+
+def validation_details(exc: Exception) -> dict[str, Any]:
+    """Reduce a validation error to JSON safe fields.
+
+    Why: pydantic puts arbitrary objects (a ValueError, for example) in the error
+    context, which cannot be serialized and would turn a 422 into a 500.
+    """
+    raw = getattr(exc, "errors", lambda: [])()
+    errors = [
+        {
+            "loc": [str(part) for part in item.get("loc", ())],
+            "msg": str(item.get("msg", "")),
+            "type": str(item.get("type", "")),
+        }
+        for item in raw
+        if isinstance(item, dict)
+    ]
+    return {"errors": errors}
 
 
 class AppError(Exception):
@@ -59,6 +87,24 @@ class AppError(Exception):
 
 class GuardrailViolation(AppError):
     """A hard constraint refused the write; always raised from guardrail code."""
+
+
+async def request_validation_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Render FastAPI request validation failures in the frozen envelope.
+
+    Why: clients and evals parse one shape only, and a bare {"detail": [...]} body
+    would be the single place in the API that breaks that contract.
+    """
+    return JSONResponse(
+        status_code=ERROR_HTTP_STATUS["validation_error"],
+        content={
+            "error": {
+                "code": "validation_error",
+                "message": "the request did not match the expected schema",
+                "details": validation_details(exc),
+            }
+        },
+    )
 
 
 async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
