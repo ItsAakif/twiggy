@@ -1,9 +1,9 @@
 """FastAPI application factory for the Twiggy commerce API.
 
 Why a factory: tests build the app with their own settings and override the
-session dependency, while production builds it once at import. The MCP mount and
-the agent router are added by later phases; this module stays small enough to
-read in one screen.
+session dependency, while production builds it once at import. The MCP server is
+mounted here because it shares this process, this database and these identity
+rules; the agent router is added by a later phase.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -33,6 +33,7 @@ from app.core.errors import (
 )
 from app.core.eval_token import router as eval_token_router
 from app.core.logging import configure_logging, get_logger
+from app.mcp_server.server import MCP_PATH, mount_mcp
 
 APP_VERSION = "0.1.0"
 CORS_METHODS = ("GET", "POST", "PATCH", "DELETE", "OPTIONS")
@@ -45,9 +46,9 @@ logger = get_logger(__name__)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Process lifetime hook.
 
-    Why it exists already: phase 3 mounts the MCP Streamable HTTP app, whose
-    session manager must be started from this parent lifespan because mounted
-    sub applications do not run their own.
+    Why it starts the MCP session manager: the Streamable HTTP app is mounted, and
+    Starlette does not run a mounted app's lifespan, so without this the MCP
+    initialization handshake would wait forever.
     """
     settings: Settings = app.state.settings
     configure_logging(settings.log_level)
@@ -60,11 +61,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 "WindowsSelectorEventLoopPolicy and start uvicorn with loop='none'",
             },
         )
-    try:
-        yield
-    finally:
-        logger.info("app.shutdown")
-        # Phase 3: await mcp.session_manager.run() is started here and stopped here.
+    mcp = getattr(app.state, "mcp_server", None)
+    async with AsyncExitStack() as stack:
+        if mcp is not None:
+            await stack.enter_async_context(mcp.session_manager.run())
+        try:
+            yield
+        finally:
+            logger.info("app.shutdown")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -91,6 +95,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router)
     application.include_router(profile_router)
     application.include_router(eval_token_router)
+    # The MCP server shares the process, its database and its identity rules, so it
+    # is mounted here rather than served by a second deployment.
+    application.state.mcp_server = mount_mcp(application, path=resolved.mcp_path or MCP_PATH)
 
     async def health(session: AsyncSession = Depends(get_session)) -> JSONResponse:
         """Public liveness probe; the database round trip decides the answer."""

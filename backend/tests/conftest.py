@@ -7,6 +7,7 @@ catalogue, time travel with a frozen clock, and be unable to reach the network.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import socket
 import subprocess
@@ -19,8 +20,10 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.core.clock import FrozenClock, reset_clock, set_clock
@@ -28,6 +31,7 @@ from app.core.config import Settings
 from app.core.db import get_session
 from app.core.eval_token import LIMITER_STATE_ATTR, EvalTokenRateLimiter
 from app.main import create_app
+from app.mcp_server import auth as mcp_auth
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 SEED_SCRIPT = BACKEND_DIR.parent / "dataset" / "seed.py"
@@ -301,3 +305,95 @@ def eval_limiter(app: FastAPI) -> Any:
     limiter = EvalTokenRateLimiter(limit=app.state.settings.eval_token_rate_limit)
     setattr(app.state, LIMITER_STATE_ATTR, limiter)
     return limiter
+
+
+MCP_TEST_URL = "http://twiggy.test/mcp"
+McpConnect = Callable[..., Any]
+
+
+@contextlib.asynccontextmanager
+async def _mcp_session(application: FastAPI, headers: dict[str, str]) -> AsyncIterator[Any]:
+    """Speak the real MCP protocol to the mounted endpoint without opening a socket.
+
+    Why the pre-built client: the SDK transport takes an httpx client, so handing it
+    one bound to this app keeps the whole exchange in process and offline.
+    """
+    transport = httpx.ASGITransport(app=application)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://twiggy.test",
+        headers=headers,
+        timeout=httpx.Timeout(30.0),
+    ) as http:
+        async with streamable_http_client(MCP_TEST_URL, http_client=http) as (
+            read_stream,
+            write_stream,
+            _,
+        ):
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+                yield session
+
+
+@pytest.fixture
+def mcp_session_source(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point MCP sessions at the test transaction, so tool writes roll back.
+
+    Why: the tools open their own sessions from the process factory, which the
+    environment points at the development database; a test needs them on this
+    connection so they see its uncommitted rows and leave nothing behind.
+    """
+    monkeypatch.setattr(
+        mcp_auth,
+        "session_factory",
+        async_sessionmaker(
+            bind=db_session.bind,
+            expire_on_commit=False,
+            autoflush=False,
+            # Why a savepoint: a tool rolls its own call back on a refusal, and that
+            # must never discard the rows this test already wrote.
+            join_transaction_mode="create_savepoint",
+        ),
+    )
+
+
+@pytest.fixture
+async def mcp_running(app: FastAPI, mcp_session_source: None) -> AsyncIterator[None]:
+    """Run the app lifespan, which is what starts the MCP session manager.
+
+    Why a background task: the manager enters an anyio task group that must be exited
+    in the task that entered it, while pytest-asyncio finalizes an async fixture in a
+    different task. The lifespan therefore lives in its own task for the whole test.
+    """
+    started = asyncio.Event()
+    stopping = asyncio.Event()
+    failures: list[BaseException] = []
+
+    async def host() -> None:
+        try:
+            async with app.router.lifespan_context(app):
+                started.set()
+                await stopping.wait()
+        except BaseException as exc:  # noqa: BLE001 - re-raised in the test task
+            failures.append(exc)
+            started.set()
+
+    task = asyncio.create_task(host())
+    await started.wait()
+    if failures:
+        raise failures[0]
+    try:
+        yield
+    finally:
+        stopping.set()
+        await task
+
+
+@pytest.fixture
+def mcp_connect(app: FastAPI, mcp_running: None) -> McpConnect:
+    """Open an MCP client session as the holder of the given bearer headers."""
+
+    def _connect(headers: dict[str, str] | None = None) -> Any:
+        return _mcp_session(app, headers or {})
+
+    return _connect
