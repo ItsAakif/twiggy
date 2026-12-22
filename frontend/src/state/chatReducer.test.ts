@@ -1,0 +1,224 @@
+import { describe, expect, it } from 'vitest';
+import type { ChatStreamEvent, ConfirmRequestEvent, FinishReason } from '../types';
+import { chatReducer, initialChatState, type ChatState } from './chatReducer';
+
+const USAGE = {
+  input_tokens: 120,
+  output_tokens: 40,
+  total_tokens: 160,
+  cost_usd: 0.0012,
+  model: 'test-model',
+  provider: 'test-provider',
+};
+
+function runEnd(finishReason: FinishReason, overrides: Record<string, unknown> = {}): ChatStreamEvent {
+  return {
+    event: 'run.end',
+    data: {
+      run_id: 'r1',
+      turn_id: 't1',
+      finish_reason: finishReason,
+      usage: USAGE,
+      tool_call_count: 0,
+      latency_ms: 120,
+      ...overrides,
+    },
+  };
+}
+
+function runStart(sessionId = 's1', runId = 'r1'): ChatStreamEvent {
+  return {
+    event: 'run.start',
+    data: { run_id: runId, turn_id: 't1', session_id: sessionId, resumed: false, ts: '2026-12-22T10:00:00Z' },
+  };
+}
+
+function reduceAll(events: ChatStreamEvent[]): ChatState {
+  return events.reduce(
+    (state, event) => chatReducer(state, { type: 'stream-event', event }),
+    initialChatState,
+  );
+}
+
+function confirmEvent(overrides: Partial<ConfirmRequestEvent> = {}): ChatStreamEvent {
+  return {
+    event: 'confirm.request',
+    data: {
+      confirmation_id: 'c1',
+      items: [
+        {
+          dish_id: 'D0001',
+          name: 'Mysore Masala Dosa',
+          veg_type: 'veg',
+          jain_friendly: false,
+          allergens: [],
+          quantity: 2,
+          unit_price_inr: 343,
+          line_total_inr: 686,
+        },
+      ],
+      item_count: 2,
+      subtotal_inr: 686,
+      delivery_fee_inr: 0,
+      total_inr: 686,
+      currency: 'INR',
+      eta_minutes: 30,
+      over_2000: false,
+      requires_ack: false,
+      expires_at: '2026-12-22T10:05:00Z',
+      restaurant_id: 'R001',
+      restaurant_name: 'Meghana Foods',
+      warnings: [],
+      ...overrides,
+    },
+  };
+}
+
+describe('chatReducer stream ordering', () => {
+  it('accumulates deltas into one genie message and closes it on message.end', () => {
+    const state = reduceAll([
+      runStart(),
+      { event: 'message.delta', data: { message_id: 'm1', seq: 1, delta: 'Here are ' } },
+      { event: 'message.delta', data: { message_id: 'm1', seq: 2, delta: 'options.' } },
+      { event: 'message.end', data: { message_id: 'm1', content: 'Here are options.', finish_reason: 'stop' } },
+      runEnd('answered'),
+    ]);
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0]).toMatchObject({
+      role: 'genie',
+      content: 'Here are options.',
+      pending: false,
+    });
+    expect(state.streaming).toBe(false);
+    expect(state.finishReason).toBe('answered');
+    expect(state.sessionId).toBe('s1');
+  });
+
+  it('tracks a tool call from start to end with status and duration', () => {
+    const state = reduceAll([
+      { event: 'tool.start', data: { tool_call_id: 'tc1', name: 'search_restaurants', args: { q: 'dosa' }, started_at: '2026-12-22T10:00:00Z' } },
+      { event: 'tool.end', data: { tool_call_id: 'tc1', name: 'search_restaurants', status: 'ok', duration_ms: 1200, summary: 'Searched 24 restaurants' } },
+    ]);
+    expect(state.trace).toHaveLength(1);
+    expect(state.trace[0]).toMatchObject({
+      toolCallId: 'tc1',
+      status: 'ok',
+      durationMs: 1200,
+      summary: 'Searched 24 restaurants',
+    });
+  });
+
+  it('clears the tool trace when a new run starts', () => {
+    const withTrace = reduceAll([
+      runStart(),
+      { event: 'tool.start', data: { tool_call_id: 'tc1', name: 'search_restaurants', args: {}, started_at: '2026-12-22T10:00:00Z' } },
+      { event: 'tool.end', data: { tool_call_id: 'tc1', name: 'search_restaurants', status: 'ok', duration_ms: 900, summary: 'Searched 24 restaurants' } },
+      runEnd('answered'),
+    ]);
+    expect(withTrace.trace).toHaveLength(1);
+    const nextRun = chatReducer(withTrace, { type: 'stream-event', event: runStart('s1', 'r2') });
+    expect(nextRun.trace).toHaveLength(0);
+  });
+
+  it('holds the confirm card until order.placed, then clears it', () => {
+    const before = reduceAll([confirmEvent(), runEnd('awaiting_confirmation')]);
+    expect(before.confirm?.confirmation_id).toBe('c1');
+    expect(before.confirm?.acknowledged).toBe(false);
+    expect(before.finishReason).toBe('awaiting_confirmation');
+    expect(before.streaming).toBe(false);
+
+    const after = reduceAll([
+      confirmEvent(),
+      {
+        event: 'order.placed',
+        data: {
+          order_id: 'o1',
+          status: 'PLACED',
+          total_inr: 686,
+          currency: 'INR',
+          eta_minutes: 30,
+          estimated_delivery_at: '2026-12-22T10:35:00Z',
+          restaurant_name: 'Meghana Foods',
+          tracking_url: null,
+        },
+      },
+      runEnd('order_placed'),
+    ]);
+    expect(after.confirm).toBeNull();
+    expect(after.placedOrder?.order_id).toBe('o1');
+    expect(after.finishReason).toBe('order_placed');
+  });
+
+  it('requires the distinct second acknowledgement when requires_ack is set', () => {
+    const state = reduceAll([
+      confirmEvent({ over_2000: true, requires_ack: true, total_inr: 3430, subtotal_inr: 3430 }),
+    ]);
+    expect(state.confirm?.acknowledged).toBe(false);
+    const acknowledged = chatReducer(state, { type: 'acknowledge-confirm' });
+    expect(acknowledged.confirm?.acknowledged).toBe(true);
+  });
+
+  it('keeps the session id across a resumed run and clears parked cards on run.start', () => {
+    const parked = reduceAll([runStart(), confirmEvent(), runEnd('awaiting_confirmation')]);
+    const resumed = chatReducer(parked, {
+      type: 'stream-event',
+      event: {
+        event: 'run.start',
+        data: { run_id: 'r2', turn_id: 't2', session_id: 's1', resumed: true, ts: '2026-12-22T10:01:00Z' },
+      },
+    });
+    expect(resumed.sessionId).toBe('s1');
+    expect(resumed.confirm).toBeNull();
+    expect(resumed.streaming).toBe(true);
+  });
+
+  it('records a stream error event without killing the session', () => {
+    const state = reduceAll([
+      { event: 'error', data: { code: 'llm_error', message: 'The model call failed.', retryable: true } },
+    ]);
+    expect(state.streamError).toMatchObject({ code: 'llm_error', retryable: true });
+  });
+
+  it('appends the user message and marks the stream active on stream-start', () => {
+    const withMessage = chatReducer(initialChatState, {
+      type: 'user-message',
+      id: 'u1',
+      content: 'something spicy under 300',
+    });
+    const streaming = chatReducer(withMessage, { type: 'stream-start' });
+    expect(streaming.messages[0]).toMatchObject({ role: 'user', content: 'something spicy under 300' });
+    expect(streaming.streaming).toBe(true);
+  });
+});
+
+describe('chatReducer stream-closed', () => {
+  it('clears streaming and flags an early close when the stream ends without run.end', () => {
+    const midStream = reduceAll([
+      runStart(),
+      { event: 'message.delta', data: { message_id: 'm1', seq: 1, delta: 'Partial' } },
+    ]);
+    expect(midStream.streaming).toBe(true);
+    const closed = chatReducer(midStream, { type: 'stream-closed' });
+    expect(closed.streaming).toBe(false);
+    expect(closed.finishReason).toBe('error');
+    expect(closed.streamError).toMatchObject({
+      code: 'stream_closed_early',
+      message: 'The reply stopped early. Retry your message.',
+    });
+  });
+
+  it('leaves the finish reason untouched when run.end already landed', () => {
+    const finished = reduceAll([runStart(), runEnd('answered')]);
+    const closed = chatReducer(finished, { type: 'stream-closed' });
+    expect(closed.finishReason).toBe('answered');
+    expect(closed.streamError).toBeNull();
+    expect(closed.streaming).toBe(false);
+  });
+
+  it('does not overwrite a stream-failed error with the early-close note', () => {
+    const failed = chatReducer(initialChatState, { type: 'stream-failed', message: 'Could not reach Genie.' });
+    const closed = chatReducer(failed, { type: 'stream-closed' });
+    expect(closed.streamError?.message).toBe('Could not reach Genie.');
+    expect(closed.finishReason).toBe('error');
+  });
+});
