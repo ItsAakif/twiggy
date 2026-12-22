@@ -1,0 +1,12 @@
+# Repo stores LF; Windows working copies may keep CRLF (core.autocrlf=true)
+* text=auto eol=lf
+*.json text eol=lf
+*.csv text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary

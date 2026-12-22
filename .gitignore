@@ -1,0 +1,69 @@
+# Twiggy app repository - hygiene (repo root = twiggy/)
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.egg-info/
+.eggs/
+
+# ---------- Node / frontend ----------
+node_modules/
+.pnpm-store/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ---------- Build output ----------
+dist/
+build/
+
+# ---------- Environment and secrets ----------
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+*.pem
+*.key
+
+# ---------- Operating system ----------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+desktop.ini
+
+# ---------- IDE / editors ----------
+.vscode/
+.idea/
+*.iml
+*.swp
+*.swo
+*~
+
+# ---------- Runtime and eval artifacts ----------
+*.log
+logs/
+*.sqlite3
+*.db
+backend/evals/runs/
