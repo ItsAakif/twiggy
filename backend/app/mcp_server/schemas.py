@@ -66,7 +66,13 @@ class SearchRestaurantsInput(StrictInput):
 
     query: str | None = Field(default=None, description="Free text over restaurant and dish names.")
     cuisine: str | None = None
-    city: str | None = None
+    city: str | None = Field(
+        default=None,
+        description=(
+            "Omit to search the caller's profile city. Pass a city to search that city "
+            "instead, even when it differs from the profile."
+        ),
+    )
     diet: DietSelection = DIET_PROFILE
     exclude_my_allergens: bool = True
     max_dish_price: PriceInr | None = None
