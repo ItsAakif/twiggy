@@ -43,6 +43,13 @@ ERROR_HTTP_STATUS: dict[str, int] = {
     # Reference data missing means the service cannot answer yet, not that a client erred.
     "cities_unavailable": 503,
     "internal_error": 500,
+    # Registered in phase 5 for the chat stream: one turn per session at a time, and an
+    # instance whose assistant did not start answers 503 rather than hanging a stream.
+    "turn_in_flight": 409,
+    "chat_unavailable": 503,
+    # A session id belongs to the caller who created it; another caller gets 404, which
+    # neither confirms nor denies that the session exists.
+    "session_not_found": 404,
 }
 
 DEFAULT_ERROR_HTTP_STATUS = 500

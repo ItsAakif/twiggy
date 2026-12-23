@@ -3,7 +3,8 @@
 Why a factory: tests build the app with their own settings and override the
 session dependency, while production builds it once at import. The MCP server is
 mounted here because it shares this process, this database and these identity
-rules; the agent router is added by a later phase.
+rules; the Genie agent router is included here because it is the same service,
+the same tokens and the same tools.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.graph import open_agent_runtime
+from app.agent.router import router as chat_router
 from app.commerce.router import router as catalog_router
 from app.core import security
 from app.core.auth import profile_router
@@ -49,6 +52,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     Why it starts the MCP session manager: the Streamable HTTP app is mounted, and
     Starlette does not run a mounted app's lifespan, so without this the MCP
     initialization handshake would wait forever.
+
+    Why the agent runtime is entered into the same stack: its checkpoint store owns a
+    connection pool that has to close on shutdown, and one stack keeps the startup and
+    the shutdown order in one place. A failed agent startup is logged and leaves the
+    assistant unavailable rather than taking the contract critical MCP server down.
     """
     settings: Settings = app.state.settings
     configure_logging(settings.log_level)
@@ -65,6 +73,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with AsyncExitStack() as stack:
         if mcp is not None:
             await stack.enter_async_context(mcp.session_manager.run())
+        try:
+            runtime = await stack.enter_async_context(open_agent_runtime(settings))
+        except Exception:
+            logger.exception("agent.startup_failed")
+            app.state.agent_graph = None
+        else:
+            app.state.agent_runtime = runtime
+            app.state.agent_graph = runtime.graph
         try:
             yield
         finally:
@@ -95,6 +111,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router)
     application.include_router(profile_router)
     application.include_router(eval_token_router)
+    # The assistant runs in this process over these same tools, so its stream is one
+    # more router here rather than a second service.
+    application.include_router(chat_router)
     # The MCP server shares the process, its database and its identity rules, so it
     # is mounted here rather than served by a second deployment.
     application.state.mcp_server = mount_mcp(application, path=resolved.mcp_path or MCP_PATH)

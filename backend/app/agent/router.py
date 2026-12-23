@@ -1,0 +1,715 @@
+"""POST /api/chat/turns: the chat stream, mapped from one graph run.
+
+Why this layer exists: the frontend consumes one frozen event contract, and the graph
+produces three different kinds of output (model tokens, node results, custom events
+written by the tool wrapper). This module is the single place that maps them onto the
+contract, so neither side has to know the other's internal shape.
+
+Decisions worth defending:
+
+- The resume decision is deterministic. When a checkpoint has a parked confirmation, the
+  next message is matched by a small phrase list: a bare yes, a bare no, or anything else
+  as an edit. No model call decides an irreversible step.
+- The run does not belong to the connection. Frames are produced by a task that keeps
+  going if the client disconnects, so a turn always finishes server side and its frames are
+  kept for replay. A retry with the same client_turn_id then replays that answer instead of
+  running the graph again, which is what makes a retry free of duplicate effects (no second
+  human message, no second cart mutation).
+- One turn per session at a time: a retry that arrives while the run is still going gets
+  409 turn_in_flight, and the same id is replayed once the run has finished.
+- A session belongs to the caller who created it. The check runs before the in-flight
+  check, so a stranger cannot tell a busy session from a missing one, and it fails closed:
+  if ownership cannot be read, the request is refused rather than waved through.
+- Errors before the stream opens are normal HTTP statuses with the canonical envelope;
+  errors after it opens are an error event followed by run.end, because a stream that has
+  already sent run.start cannot take back its status code.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hmac
+import json
+import time
+import uuid
+from collections import OrderedDict
+from collections.abc import AsyncIterator, Iterable
+from typing import Any
+
+from fastapi import APIRouter, Request
+from fastapi.responses import StreamingResponse
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.types import Command
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.agent.graph import (
+    CONSTRAINT_CODES,
+    pending_interrupt,
+    session_owner_tag,
+    thread_config,
+)
+from app.agent.llm import LlmConfigurationError, model_finish_reason
+from app.agent.state import FinishReason
+from app.agent.tools_binding import TurnCapture
+from app.agent.usage import shape_usage
+from app.core.errors import AppError
+from app.core.logging import get_logger
+from app.core.security import CurrentAccount
+
+logger = get_logger(__name__)
+
+router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+SSE_MEDIA_TYPE = "text/event-stream; charset=utf-8"
+SSE_HEADERS = {
+    "Content-Type": SSE_MEDIA_TYPE,
+    "Cache-Control": "no-cache, no-transform",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+}
+RETRY_MILLISECONDS = 3000
+PING_COMMENT = ": ping\n\n"
+RETRY_FRAME = f"retry: {RETRY_MILLISECONDS}\n\n"
+MESSAGE_ID_PREFIX = "msg_"
+DEFAULT_SESSION_PREFIX = "sess_"
+TURN_FAILED_MESSAGE = "the assistant could not finish this turn"
+SESSION_MISSING_MESSAGE = "no chat session matches that id"
+SESSION_UNREADABLE_MESSAGE = "the chat session store is not reachable right now"
+MAX_MESSAGE_CHARS_HARD_CAP = 8000
+
+# A confirmation is only ever a bare yes or a bare no. Anything longer is treated as an
+# edit, which re-previews the cart instead of spending the confirmation id: a misread
+# edit costs one extra preview, a misread yes costs an unwanted order.
+YES_PHRASES = frozenset(
+    {
+        "yes",
+        "yeah",
+        "yep",
+        "yup",
+        "ya",
+        "yes please",
+        "ok",
+        "okay",
+        "okey",
+        "sure",
+        "confirm",
+        "confirmed",
+        "place it",
+        "place the order",
+        "place my order",
+        "go ahead",
+        "go for it",
+        "do it",
+        "proceed",
+        "order it",
+        "haan",
+        "correct",
+        "right",
+        "sounds good",
+        "fine",
+        "absolutely",
+        "definitely",
+        "please do",
+    }
+)
+NO_PHRASES = frozenset(
+    {
+        "no",
+        "nope",
+        "nah",
+        "na",
+        "no thanks",
+        "no thank you",
+        "not now",
+        "cancel",
+        "stop",
+        "dont",
+        "do not",
+        "wait",
+        "hold on",
+        "never mind",
+        "nevermind",
+        "abort",
+        "skip it",
+        "not this time",
+    }
+)
+# Politeness is dropped from the end of a reply, longest entry first, so "yes thank you"
+# reads as "yes" while a sentence with real content stays a sentence.
+POLITE_SUFFIXES: tuple[tuple[str, ...], ...] = (
+    ("thank", "you"),
+    ("thanks",),
+    ("please",),
+    ("bhai",),
+    ("bro",),
+    ("yaar",),
+    ("sir",),
+    ("madam",),
+)
+PUNCTUATION = ",.!?;:\"'`()[]{}"
+
+
+class ChatTurnRequest(BaseModel):
+    """One customer message. Identity is never in the body, only in the bearer token."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str | None = Field(default=None, max_length=64)
+    message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS_HARD_CAP)
+    client_turn_id: str | None = Field(default=None, max_length=128)
+
+
+class TurnRegistry:
+    """Bounded in process memory: which session is busy and which turns already ran.
+
+    Why per process and not in the database: a replay only has to survive a client retry
+    within the same instance, and one instance is the deployment shape. The checkpoint is
+    the durable part; this is the cheap part. Keys carry the owner tag, so guessing
+    another caller's ids replays nothing.
+    """
+
+    def __init__(self, *, capacity: int = 256) -> None:
+        self.capacity = max(1, capacity)
+        self._finished: OrderedDict[tuple[str, str, str], list[str]] = OrderedDict()
+        self._in_flight: set[str] = set()
+        self._tasks: set[asyncio.Task[Any]] = set()
+
+    def stored(
+        self, owner: str, session_id: str, client_turn_id: str | None
+    ) -> list[str] | None:
+        """The frames of a finished turn with this key, if it is still remembered."""
+        if not client_turn_id:
+            return None
+        frames = self._finished.get((owner, session_id, client_turn_id))
+        if frames is None:
+            return None
+        return list(frames)
+
+    def store(
+        self, owner: str, session_id: str, client_turn_id: str | None, frames: list[str]
+    ) -> None:
+        """Remember a finished turn, dropping the oldest entry beyond the bound."""
+        if not client_turn_id:
+            return
+        key = (owner, session_id, client_turn_id)
+        self._finished[key] = list(frames)
+        self._finished.move_to_end(key)
+        while len(self._finished) > self.capacity:
+            self._finished.popitem(last=False)
+
+    def begin(self, session_id: str) -> bool:
+        """Claim the session for one turn; False when a turn is already running."""
+        if session_id in self._in_flight:
+            return False
+        self._in_flight.add(session_id)
+        return True
+
+    def end(self, session_id: str) -> None:
+        """Release the session."""
+        self._in_flight.discard(session_id)
+
+    def is_in_flight(self, session_id: str) -> bool:
+        return session_id in self._in_flight
+
+    def track(self, task: asyncio.Task[Any]) -> None:
+        """Keep a strong reference so a detached run is not garbage collected."""
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def clear(self) -> None:
+        """Forget everything; used by tests and by nothing else."""
+        self._finished.clear()
+        self._in_flight.clear()
+
+
+def normalize_phrase(text: str) -> str:
+    """Lowercase, strip punctuation, collapse spaces, then drop a trailing politeness.
+
+    Why the suffix removal is by phrase: a word by word pop can never match "thank you",
+    so the list holds tuples and the longest match wins. Apostrophes vanish so "don't"
+    reads as "dont", while other punctuation splits "yes, please" into two words.
+    """
+    cleaned = text.lower().replace("'", "").replace("\u2019", "")
+    for character in PUNCTUATION:
+        cleaned = cleaned.replace(character, " ")
+    words = cleaned.split()
+    changed = True
+    while changed and words:
+        changed = False
+        for suffix in POLITE_SUFFIXES:
+            size = len(suffix)
+            if len(words) > size and tuple(words[-size:]) == suffix:
+                del words[-size:]
+                changed = True
+                break
+    return " ".join(words)
+
+
+def match_decision(text: str) -> dict[str, str]:
+    """Map the customer's reply to yes, no or edit, deterministically.
+
+    Why not a model: the decision spends an irreversible capability, so it must be the
+    same every time and explainable in one sentence: only a bare yes confirms and only a
+    bare no declines; every other sentence is an edit request. A hesitation such as "ha"
+    is deliberately not a yes, because a misread in that direction spends the confirmation.
+    """
+    phrase = normalize_phrase(text or "")
+    if phrase in YES_PHRASES:
+        return {"decision": "yes", "text": text}
+    if phrase in NO_PHRASES:
+        return {"decision": "no", "text": text}
+    return {"decision": "edit", "text": text}
+
+
+def registry_for(request: Request) -> TurnRegistry:
+    """The per app registry, created once on first use."""
+    registry = getattr(request.app.state, "chat_registry", None)
+    if isinstance(registry, TurnRegistry):
+        return registry
+    capacity = int(getattr(request.app.state.settings, "chat_turn_cache_size", 256) or 256)
+    registry = TurnRegistry(capacity=capacity)
+    request.app.state.chat_registry = registry
+    return registry
+
+
+@router.post("/turns")
+async def create_turn(
+    payload: ChatTurnRequest,
+    request: Request,
+    account: CurrentAccount,
+) -> StreamingResponse:
+    """Run one turn for the caller and stream it as server sent events."""
+    settings = request.app.state.settings
+    graph = getattr(request.app.state, "agent_graph", None)
+    if graph is None:
+        raise AppError(
+            "chat_unavailable",
+            "the assistant is not available on this instance",
+        )
+    limit = int(getattr(settings, "chat_max_message_chars", MAX_MESSAGE_CHARS_HARD_CAP))
+    if len(payload.message) > limit:
+        raise AppError(
+            "validation_error",
+            f"a message may be at most {limit} characters",
+            details={"field": "message", "limit": limit},
+        )
+    registry = registry_for(request)
+    session_id = (payload.session_id or "").strip() or f"{DEFAULT_SESSION_PREFIX}{uuid.uuid4().hex}"
+    client_turn_id = (payload.client_turn_id or "").strip() or None
+    owner = session_owner_tag(account, session_id, settings)
+    replayed = registry.stored(owner, session_id, client_turn_id)
+    if replayed is not None:
+        return _response(_replay(replayed))
+    # Why the ownership check comes before the in-flight check: otherwise a stranger could
+    # tell a busy session (409) from an idle one (404) and so map other callers' sessions.
+    await _assert_session_owner(graph, session_id, owner)
+    if not registry.begin(session_id):
+        raise AppError(
+            "turn_in_flight",
+            "a turn is already running for this session; retry with the same client_turn_id",
+            details={"session_id": session_id},
+        )
+    try:
+        start = await _start_payload(graph, session_id, payload.message)
+    except Exception:
+        registry.end(session_id)
+        raise
+    turn = TurnCapture(
+        account=account,
+        session_id=session_id,
+        turn_id=str(uuid.uuid4()),
+        settings=settings,
+    )
+    stream = TurnStream(
+        graph=graph,
+        turn=turn,
+        start=start,
+        settings=settings,
+        registry=registry,
+        client_turn_id=client_turn_id,
+        owner=owner,
+    )
+    return _response(stream.consume())
+
+
+def _response(stream: AsyncIterator[str] | Iterable[str]) -> StreamingResponse:
+    """One place that fixes the response headers the contract requires."""
+    return StreamingResponse(stream, headers=dict(SSE_HEADERS), media_type=SSE_MEDIA_TYPE)
+
+
+async def _replay(frames: list[str]) -> AsyncIterator[str]:
+    """Re-send a finished turn exactly as it was streamed the first time."""
+    for frame in frames:
+        yield frame
+
+
+async def _assert_session_owner(graph: Any, session_id: str, owner: str) -> None:
+    """Refuse to touch a session another caller created, and fail closed if unsure.
+
+    Why 404 and not 403: the answer must not confirm that someone else's session exists,
+    which is the same anti enumeration rule the confirmation ids follow. Why a read failure
+    is 503 rather than a pass: the check is the only thing standing between a guessed
+    session id and another caller's thread, so "could not check" must never mean "allowed".
+    """
+    try:
+        snapshot = await graph.aget_state(thread_config(session_id))
+    except Exception:  # noqa: BLE001 - the store is unavailable, so refuse the turn
+        logger.warning("chat.session_unreadable", extra={"session_id": session_id})
+        raise AppError("chat_unavailable", SESSION_UNREADABLE_MESSAGE) from None
+    recorded = (getattr(snapshot, "values", {}) or {}).get("session_owner")
+    if recorded and not hmac.compare_digest(str(recorded), owner):
+        raise AppError("session_not_found", SESSION_MISSING_MESSAGE)
+
+
+async def _start_payload(graph: Any, session_id: str, message: str) -> dict[str, Any]:
+    """Decide whether this message resumes a parked confirmation or starts a turn."""
+    parked = await pending_interrupt(graph, session_id)
+    if parked is None:
+        return {
+            "resumed": False,
+            "input": {"messages": [HumanMessage(content=message)]},
+        }
+    return {"resumed": True, "input": Command(resume=match_decision(message))}
+
+
+class TurnStream:
+    """One graph run, produced independently of the client's read loop.
+
+    Why a producer task rather than a loop inside the response generator: a dropped
+    connection must not abandon work that has already been committed. The run finishes,
+    its frames are stored under the caller's turn key, and a retry replays them, so the
+    graph never runs twice for one customer message.
+    """
+
+    def __init__(
+        self,
+        *,
+        graph: Any,
+        turn: TurnCapture,
+        start: dict[str, Any],
+        settings: Any,
+        registry: TurnRegistry,
+        client_turn_id: str | None,
+        owner: str,
+    ) -> None:
+        self.graph = graph
+        self.turn = turn
+        self.start = start
+        self.settings = settings
+        self.registry = registry
+        self.client_turn_id = client_turn_id
+        self.owner = owner
+        self.frames: list[str] = []
+        self.queue: asyncio.Queue[str | None] = asyncio.Queue()
+        self.seq = 0
+        self.message_id: str | None = None
+        self.delta_message_id: str | None = None
+        self.delta_seq = 0
+        self.tool_calls_seen = 0
+        self.run_usage: dict[str, float] = {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cost_usd": 0.0,
+        }
+        self.failed = False
+        self.paused = False
+        self.started = time.perf_counter()
+        self.ping_seconds = max(0.001, float(getattr(settings, "chat_ping_seconds", 15.0) or 15.0))
+        self.task: asyncio.Task[Any] | None = None
+
+    async def consume(self) -> AsyncIterator[str]:
+        """Yield what the producer writes, and keep the producer alive if we stop early."""
+        # Why the registry holds the task: a client that disconnects closes this generator,
+        # and the run must stay referenced and keep going rather than being collected.
+        self.task = asyncio.create_task(self.produce())
+        self.registry.track(self.task)
+        try:
+            while True:
+                frame = await self.queue.get()
+                if frame is None:
+                    return
+                yield frame
+        finally:
+            # Nothing is cancelled here on purpose: the run has effects and an answer.
+            if self.task is not None and not self.task.done():
+                logger.info("chat.client_detached", extra={"session_id": self.turn.session_id})
+
+    # --- frame writing ---------------------------------------------------------
+
+    def _push_raw(self, frame: str) -> None:
+        self.frames.append(frame)
+        self.queue.put_nowait(frame)
+
+    def _emit(self, event: str, data: dict[str, Any]) -> None:
+        self.seq += 1
+        self._push_raw(
+            f"id: {self.seq}\nevent: {event}\n"
+            f"data: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+        )
+
+    # --- production ------------------------------------------------------------
+
+    async def produce(self) -> None:
+        """Run the graph, write the event sequence, and remember it when the run ends."""
+        try:
+            self._push_raw(RETRY_FRAME)
+            # Why an immediate ping: the client learns the connection is live before the
+            # first token, and a proxy buffering until the first byte cannot hold it back.
+            self._push_raw(PING_COMMENT)
+            self._emit(
+                "run.start",
+                {
+                    "run_id": self.turn.turn_id,
+                    "turn_id": self.turn.turn_id,
+                    "session_id": self.turn.session_id,
+                    "resumed": bool(self.start["resumed"]),
+                    "ts": _iso_now(),
+                },
+            )
+            await self._drive()
+            await self._finish()
+        except Exception as exc:  # noqa: BLE001 - every failure becomes an event
+            self.failed = True
+            logger.warning(
+                "chat.turn_failed",
+                extra={"error": type(exc).__name__, "session_id": self.turn.session_id},
+            )
+            self._emit("error", _error_payload(exc))
+            with contextlib.suppress(Exception):
+                await self._finish()
+        finally:
+            self.registry.end(self.turn.session_id)
+            # Why always: the frames are the turn's answer whether the client stayed or not,
+            # and a retry with the same client_turn_id must get that answer instead of a
+            # second run that would append the message and mutate the cart again.
+            self.registry.store(
+                self.owner, self.turn.session_id, self.client_turn_id, self.frames
+            )
+            self.queue.put_nowait(None)
+
+    async def _drive(self) -> None:
+        """Consume the graph's three stream modes, pinging while it is quiet."""
+        events: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+        async def pump() -> None:
+            try:
+                async for mode, chunk in self.graph.astream(
+                    self.start["input"],
+                    thread_config(self.turn.session_id, self.turn),
+                    stream_mode=["messages", "updates", "custom"],
+                ):
+                    await events.put(("chunk", (mode, chunk)))
+            except BaseException as exc:  # noqa: BLE001 - reported as an error event
+                await events.put(("error", exc))
+            finally:
+                await events.put(("done", None))
+
+        pump_task = asyncio.create_task(pump())
+        try:
+            while True:
+                try:
+                    kind, value = await asyncio.wait_for(events.get(), timeout=self.ping_seconds)
+                except asyncio.TimeoutError:
+                    self._push_raw(PING_COMMENT)
+                    continue
+                if kind == "done":
+                    return
+                if kind == "error":
+                    raise value if isinstance(value, BaseException) else RuntimeError(kind)
+                mode, chunk = value
+                self._handle(mode, chunk)
+        finally:
+            pump_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await pump_task
+
+    def _handle(self, mode: str, chunk: Any) -> None:
+        """Map one streamed item onto frames."""
+        if mode == "messages":
+            text = _streamed_text(chunk[0])
+            if not text:
+                return
+            if self.delta_message_id is None:
+                self.delta_message_id = f"{MESSAGE_ID_PREFIX}{uuid.uuid4().hex[:12]}"
+                self.delta_seq = 0
+            self.delta_seq += 1
+            self._emit(
+                "message.delta",
+                {"message_id": self.delta_message_id, "seq": self.delta_seq, "delta": text},
+            )
+            return
+        if mode == "updates":
+            for key, update in (chunk or {}).items():
+                if key == "__interrupt__":
+                    self.paused = True
+                    continue
+                if not isinstance(update, dict):
+                    continue
+                self._handle_update(key, update)
+            return
+        kind = str((chunk or {}).get("kind") or "")
+        data = (chunk or {}).get("data")
+        if not kind or not isinstance(data, dict):
+            return
+        if kind == "usage":
+            self._absorb_usage(data)
+        elif kind == "tool.start":
+            self.tool_calls_seen += 1
+        self._emit(kind, data)
+
+    def _handle_update(self, node: str, update: dict[str, Any]) -> None:
+        """Map one node update: its usage events and any assistant text it produced."""
+        for usage in update.get("usage_events") or []:
+            if isinstance(usage, dict) and usage:
+                self._absorb_usage(usage)
+                self._emit("usage", usage)
+        for message in update.get("messages") or []:
+            if not isinstance(message, AIMessage):
+                continue
+            content = message.content if isinstance(message.content, str) else str(message.content or "")
+            if not content.strip():
+                continue
+            finish = model_finish_reason(message)
+            if node == "agent":
+                # The tokens already went out as deltas, so only the end is owed here.
+                identity = self.delta_message_id or f"{MESSAGE_ID_PREFIX}{uuid.uuid4().hex[:12]}"
+                self._emit(
+                    "message.end",
+                    {"message_id": identity, "content": content, "finish_reason": finish},
+                )
+                self.message_id = identity
+                self.delta_message_id = None
+                continue
+            identity = f"{MESSAGE_ID_PREFIX}{uuid.uuid4().hex[:12]}"
+            self._emit(
+                "message.delta", {"message_id": identity, "seq": 1, "delta": content}
+            )
+            self._emit(
+                "message.end",
+                {"message_id": identity, "content": content, "finish_reason": finish},
+            )
+            self.message_id = identity
+
+    def _absorb_usage(self, usage: dict[str, Any]) -> None:
+        """Add one call's tokens and cost to this run, never to the whole thread.
+
+        Why per run: a resumed turn does not re-run the profile load, so the checkpoint
+        still holds the previous turn's totals. Reporting those would double count cost.
+        """
+        for key in ("input_tokens", "output_tokens"):
+            value = usage.get(key)
+            if isinstance(value, (int, float)):
+                self.run_usage[key] = self.run_usage.get(key, 0) + value
+        cost = usage.get("cost_usd")
+        if isinstance(cost, (int, float)):
+            self.run_usage["cost_usd"] = self.run_usage.get("cost_usd", 0.0) + float(cost)
+
+    async def _finish(self) -> None:
+        """Read the final state and close the run with its summary."""
+        values = await _final_values(self.graph, self.turn.session_id)
+        if not self.paused:
+            self.paused = bool(await pending_interrupt(self.graph, self.turn.session_id))
+        finish = _finish_reason(values, paused=self.paused, failed=self.failed)
+        if self.message_id is None:
+            self.message_id = _last_assistant_id(values)
+        usage = shape_usage(
+            {
+                "input_tokens": self.run_usage.get("input_tokens", 0),
+                "output_tokens": self.run_usage.get("output_tokens", 0),
+                "cost_usd": self.run_usage.get("cost_usd", 0.0),
+            },
+            model=str((values.get("usage") or {}).get("model") or self.settings.llm_model),
+            provider=str(
+                (values.get("usage") or {}).get("provider") or self.settings.llm_provider
+            ),
+        )
+        self._emit(
+            "run.end",
+            {
+                "run_id": self.turn.turn_id,
+                "turn_id": self.turn.turn_id,
+                "finish_reason": finish,
+                "message_id": self.message_id,
+                "usage": usage,
+                "tool_call_count": self.tool_calls_seen,
+                "latency_ms": int(max(0.0, (time.perf_counter() - self.started) * 1000)),
+            },
+        )
+
+
+def _streamed_text(message: Any) -> str:
+    """The text of one streamed chunk, or an empty string when it carries none."""
+    content = getattr(message, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+            elif isinstance(block, str):
+                parts.append(block)
+        return "".join(parts)
+    return ""
+
+
+async def _final_values(graph: Any, session_id: str) -> dict[str, Any]:
+    """The checkpointed state after the run, or an empty mapping if it cannot be read."""
+    try:
+        snapshot = await graph.aget_state(thread_config(session_id))
+    except Exception:  # noqa: BLE001 - the turn already streamed; report what we have
+        logger.warning("chat.state_unavailable", extra={"session_id": session_id})
+        return {}
+    return dict(getattr(snapshot, "values", {}) or {})
+
+
+def _last_assistant_id(values: dict[str, Any]) -> str | None:
+    """The id of the last assistant message, for the run.end summary."""
+    for message in reversed(values.get("messages") or []):
+        if isinstance(message, AIMessage) and getattr(message, "id", None):
+            return str(message.id)
+    return None
+
+
+def _finish_reason(values: dict[str, Any], *, paused: bool, failed: bool) -> str:
+    """The one word the client shows for how the turn ended."""
+    if failed:
+        return "error"
+    if paused:
+        return "awaiting_confirmation"
+    explicit = values.get("finish_reason")
+    allowed: tuple[FinishReason, ...] = (
+        "answered",
+        "clarify",
+        "refused",
+        "awaiting_confirmation",
+        "order_placed",
+        "max_turns",
+        "error",
+    )
+    if explicit in allowed and explicit != "error":
+        return str(explicit)
+    if values.get("order_placed"):
+        return "order_placed"
+    errors = values.get("errors") or []
+    if any(str(error.get("code")) in CONSTRAINT_CODES for error in errors if isinstance(error, dict)):
+        return "refused"
+    return "answered"
+
+
+def _error_payload(exc: BaseException) -> dict[str, Any]:
+    """A safe error event: a known code keeps its meaning, anything else stays generic."""
+    if isinstance(exc, LlmConfigurationError):
+        return {"code": "llm_unavailable", "message": str(exc), "retryable": True}
+    if isinstance(exc, AppError):
+        retryable = exc.code in {"chat_unavailable", "turn_failed"}
+        return {"code": exc.code, "message": exc.message, "retryable": retryable}
+    return {"code": "turn_failed", "message": TURN_FAILED_MESSAGE, "retryable": True}
+
+
+def _iso_now() -> str:
+    """Timestamp from the application clock, so a frozen clock is honoured in tests."""
+    from app.core import clock
+
+    return clock.now().isoformat()
