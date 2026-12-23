@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.commerce import restaurants
 from app.commerce.schemas import UserContext
 from app.core import clock
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.errors import AppError
 
@@ -113,26 +113,36 @@ def burn_password_check(password: str) -> None:
     verify_password(password, _dummy_hash())
 
 
-def create_access_token(user_id: uuid.UUID | str, *, ttl_minutes: int | None = None) -> str:
+def create_access_token(
+    user_id: uuid.UUID | str,
+    *,
+    ttl_minutes: int | None = None,
+    settings: Settings | None = None,
+) -> str:
     """Sign an access token for a user.
 
     Why one token type: signup and eval users differ only in how the account was
     created and how long the token lives, so the claims shape stays identical and
     every consumer verifies one thing.
+
+    Why an optional settings argument: an internal caller such as the agent mints a
+    short lived token for one turn and must sign it with the settings that caller was
+    handed, not with whatever the process global happens to hold. Callers that pass
+    nothing keep the previous behaviour.
     """
-    settings = get_settings()
+    resolved = settings or get_settings()
     issued = clock.now()
-    ttl = settings.access_token_ttl_minutes if ttl_minutes is None else ttl_minutes
+    ttl = resolved.access_token_ttl_minutes if ttl_minutes is None else ttl_minutes
     claims: dict[str, Any] = {
         "sub": str(user_id),
         "typ": TOKEN_TYPE,
         "iat": issued,
         "exp": issued + dt.timedelta(minutes=ttl),
         "jti": uuid.uuid4().hex,
-        "iss": settings.jwt_issuer,
-        "aud": settings.jwt_audience,
+        "iss": resolved.jwt_issuer,
+        "aud": resolved.jwt_audience,
     }
-    return jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+    return jwt.encode(claims, resolved.jwt_secret, algorithm=resolved.jwt_algorithm)
 
 
 def decode_access_token(token: str) -> dict[str, Any]:

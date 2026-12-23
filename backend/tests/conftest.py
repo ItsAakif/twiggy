@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -20,18 +21,34 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langgraph.checkpoint.memory import InMemorySaver
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from pydantic import ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.agent.graph import build_graph
+from app.agent.llm import LlmConfigurationError, LlmGateway
+from app.agent.tools_binding import TurnCapture
+from app.core import security
 from app.core.clock import FrozenClock, reset_clock, set_clock
 from app.core.config import Settings
 from app.core.db import get_session
 from app.core.eval_token import LIMITER_STATE_ATTR, EvalTokenRateLimiter
 from app.main import create_app
 from app.mcp_server import auth as mcp_auth
+
+# Enough of the router prompt to tell a router call from an assistant call.
+ROUTER_PROMPT_MARKER = "You route exactly one customer message"
+# A scripted tool call may ask for the confirmation id the turn just minted, so a test can
+# reproduce the realistic case of a model holding a valid id and trying to place an order.
+CONFIRMATION_PLACEHOLDER = "$last_confirmation_id"
+CONFIRMATION_IN_TEXT = re.compile(r'"confirmation_id":\s*"([^"]+)"')
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 SEED_SCRIPT = BACKEND_DIR.parent / "dataset" / "seed.py"
@@ -397,3 +414,237 @@ def mcp_connect(app: FastAPI, mcp_running: None) -> McpConnect:
         return _mcp_session(app, headers or {})
 
     return _connect
+
+
+# --- Genie agent fixtures (phase 5) ------------------------------------------------
+# Added for the agent tests, which must prove graph behaviour without a provider key,
+# without the network and without touching an existing fixture's contract.
+
+
+def _usage_block(usage: dict[str, int]) -> dict[str, int]:
+    """The token block langchain expects, with the total always consistent."""
+    block = dict(usage)
+    block.setdefault("total_tokens", block["input_tokens"] + block["output_tokens"])
+    return block
+
+
+def _resolve_confirmation_placeholder(reply: AIMessage, messages: list[BaseMessage]) -> AIMessage:
+    """Fill the marker with the minted confirmation id seen in this conversation."""
+    if not reply.tool_calls:
+        return reply
+    if not any(
+        value == CONFIRMATION_PLACEHOLDER
+        for call in reply.tool_calls
+        for value in (call.get("args") or {}).values()
+    ):
+        return reply
+    minted = None
+    for message in reversed(messages):
+        content = getattr(message, "content", "")
+        if not isinstance(content, str):
+            continue
+        found = CONFIRMATION_IN_TEXT.search(content)
+        if found:
+            minted = found.group(1)
+            break
+    if minted is None:
+        return reply
+    calls = [
+        {
+            **call,
+            "args": {
+                key: (minted if value == CONFIRMATION_PLACEHOLDER else value)
+                for key, value in (call.get("args") or {}).items()
+            },
+        }
+        for call in reply.tool_calls
+    ]
+    return reply.model_copy(update={"tool_calls": calls})
+
+
+class ScriptedChatModel(BaseChatModel):
+    """A deterministic stand-in for a provider model, scripted per role.
+
+    Why: the agent tests are about the graph, the confirmation gate and the stream, not
+    about a provider's formatting. The scripted model answers the router with JSON text
+    and the assistant with prepared messages, so a test reads like the conversation it
+    scripts and no test needs a key or a socket.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    router_replies: list[str] = Field(default_factory=list)
+    agent_replies: list[AIMessage] = Field(default_factory=list)
+    router_usage: dict[str, int] = Field(
+        default_factory=lambda: {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "total_tokens": 120,
+        }
+    )
+    agent_usage: dict[str, int] = Field(
+        default_factory=lambda: {
+            "input_tokens": 200,
+            "output_tokens": 40,
+            "total_tokens": 240,
+        }
+    )
+    router_calls: int = 0
+    agent_calls: int = 0
+    router_fallback: str = '{"action": "act", "reason": "scripted default"}'
+    agent_fallback: str = "Okay."
+    # Lets a test hold a turn open long enough for the stream heartbeat to fire.
+    delay_seconds: float = 0.0
+    # When set, calls fail; fail_times limits how many, zero means every call.
+    failure_message: str | None = None
+    failure_kind: str = "configuration"
+    fail_times: int = 0
+    failures_used: int = 0
+
+    @property
+    def _llm_type(self) -> str:
+        return "twiggy-scripted"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        """Tool binding is a no-op: the script decides which tool call comes next."""
+        return self
+
+    def _is_router(self, messages: list[BaseMessage]) -> bool:
+        first = messages[0] if messages else None
+        content = getattr(first, "content", "")
+        return isinstance(first, SystemMessage) and isinstance(content, str) and content.startswith(
+            ROUTER_PROMPT_MARKER
+        )
+
+    def _pick(self, messages: list[BaseMessage]) -> AIMessage:
+        if self._is_router(messages):
+            reply = (
+                self.router_replies[self.router_calls]
+                if self.router_calls < len(self.router_replies)
+                else self.router_fallback
+            )
+            self.router_calls += 1
+            return AIMessage(content=reply, usage_metadata=_usage_block(self.router_usage))
+        reply = (
+            self.agent_replies[self.agent_calls]
+            if self.agent_calls < len(self.agent_replies)
+            else AIMessage(content=self.agent_fallback, usage_metadata=_usage_block(self.agent_usage))
+        )
+        self.agent_calls += 1
+        reply = _resolve_confirmation_placeholder(reply, messages)
+        if reply.usage_metadata is None:
+            reply = reply.model_copy(update={"usage_metadata": _usage_block(self.agent_usage)})
+        return reply
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        if self.failure_message and (self.fail_times == 0 or self.failures_used < self.fail_times):
+            self.failures_used += 1
+            if self.failure_kind == "transient":
+                raise RuntimeError(self.failure_message)
+            raise LlmConfigurationError(self.failure_message)
+        return ChatResult(generations=[ChatGeneration(message=self._pick(messages))])
+
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        if self.delay_seconds:
+            await asyncio.sleep(self.delay_seconds)
+        return self._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
+@pytest.fixture
+def scripted_model() -> ScriptedChatModel:
+    """A fresh scripted model per test, so call counters never leak between tests."""
+    return ScriptedChatModel()
+
+
+@pytest.fixture
+def agent_settings(settings: Settings) -> Settings:
+    """Settings pinned to the in-process tool transport and the in-memory checkpointer.
+
+    Why in process: the agent tests must not need a listening socket, and the MCP
+    transport is exercised by the transport test and the live smoke instead.
+    """
+    return settings.model_copy(
+        update={
+            "app_env": "test",
+            "agent_tool_transport": "inprocess",
+            "checkpointer": "memory",
+            "llm_provider": "gemini",
+            "llm_model": "gemini-3.5-flash-lite",
+            "llm_temperature": 0.0,
+        }
+    )
+
+
+@pytest.fixture
+def agent_graph(agent_settings: Settings, scripted_model: ScriptedChatModel) -> Any:
+    """The compiled graph with the scripted model and a memory checkpointer."""
+    gateway = LlmGateway(agent_settings, scripted_model)
+    return build_graph(gateway=gateway, settings=agent_settings, checkpointer=InMemorySaver())
+
+
+MakeTurn = Callable[..., Awaitable[TurnCapture]]
+
+
+@pytest.fixture
+def make_turn(
+    db_session: AsyncSession, agent_settings: Settings
+) -> MakeTurn:
+    """Build the per-turn capture for a token's owner, as the chat router does."""
+
+    async def _make(
+        token: str, session_id: str = "session-1", settings: Settings | None = None
+    ) -> TurnCapture:
+        claims = security.decode_access_token(token)
+        account = await security.load_account(db_session, security.subject_id(claims))
+        return TurnCapture(
+            account=account,
+            session_id=session_id,
+            turn_id=str(uuid.uuid4()),
+            settings=settings or agent_settings,
+        )
+
+    return _make
+
+
+# --- Genie chat stream fixtures (phase 5, chat SSE) --------------------------------
+# These belong to the increment that adds the router, so the import is local: the graph
+# fixtures above must collect without the chat stream module existing.
+
+
+@pytest.fixture
+def chat_app(
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    agent_settings: Settings,
+    agent_graph: Any,
+) -> FastAPI:
+    """The real app with the agent wired in, as the lifespan would wire it.
+
+    Why override state instead of running the lifespan: the chat endpoint reads its
+    settings and its compiled graph from the app state, and this keeps the test on the
+    in-memory checkpointer and the scripted model.
+    """
+    from app.agent.router import TurnRegistry
+
+    monkeypatch.setattr(app.state, "settings", agent_settings, raising=False)
+    monkeypatch.setattr(app.state, "agent_graph", agent_graph, raising=False)
+    # A fresh registry per test, so a replayed turn never leaks across tests.
+    monkeypatch.setattr(
+        app.state,
+        "chat_registry",
+        TurnRegistry(capacity=agent_settings.chat_turn_cache_size),
+        raising=False,
+    )
+    return app
