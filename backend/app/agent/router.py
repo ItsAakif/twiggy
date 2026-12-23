@@ -577,29 +577,22 @@ class TurnStream:
                 continue
             if not isinstance(message, AIMessage):
                 continue
-            content = message.content if isinstance(message.content, str) else str(message.content or "")
+            content = _streamed_text(message)
             if not content.strip():
                 continue
             finish = model_finish_reason(message)
-            if node == "agent":
-                # The tokens already went out as deltas, so only the end is owed here.
-                identity = self.delta_message_id or f"{MESSAGE_ID_PREFIX}{uuid.uuid4().hex[:12]}"
-                self._emit(
-                    "message.end",
-                    {"message_id": identity, "content": content, "finish_reason": finish},
-                )
-                self.message_id = identity
-                self.delta_message_id = None
-                continue
-            identity = f"{MESSAGE_ID_PREFIX}{uuid.uuid4().hex[:12]}"
-            self._emit(
-                "message.delta", {"message_id": identity, "seq": 1, "delta": content}
-            )
+            # Why no delta here: deltas come from the message stream alone. A live run
+            # showed the same node-authored text arriving twice, once as a delta nobody
+            # closed (a bubble stuck pending in the client) and once closed here, because
+            # the message stream carries node-appended messages too. One writer per text
+            # means one bubble, and an id that is always closed.
+            identity = self.delta_message_id or f"{MESSAGE_ID_PREFIX}{uuid.uuid4().hex[:12]}"
             self._emit(
                 "message.end",
                 {"message_id": identity, "content": content, "finish_reason": finish},
             )
             self.message_id = identity
+            self.delta_message_id = None
 
     def _absorb_usage(self, usage: dict[str, Any]) -> None:
         """Add one call's tokens and cost to this run, never to the whole thread.
@@ -675,19 +668,38 @@ def streamed_delta(chunk: Any) -> str:
 
 
 def _streamed_text(message: Any) -> str:
-    """The text of one streamed chunk, or an empty string when it carries none."""
+    """The customer visible text of one message, or an empty string.
+
+    Why the blocks are unpacked instead of stringified: a real provider answers with a list
+    of content blocks, and str() on that list produces a Python repr with single quotes and
+    whatever the provider attached to the block. A live run put exactly that repr, including
+    the model's internal thought signature, into message.end, and the committed client
+    overwrites the transcript with that content. Both the delta and the end therefore read
+    text through this one function, so the two frames always agree by construction.
+    """
     content = getattr(message, "content", "")
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        parts = []
-        for block in content:
-            if isinstance(block, dict) and isinstance(block.get("text"), str):
-                parts.append(block["text"])
-            elif isinstance(block, str):
-                parts.append(block)
-        return "".join(parts)
+        return "".join(_block_text(block) for block in content)
     return ""
+
+
+def _block_text(block: Any) -> str:
+    """The text of one content block, or an empty string for anything else.
+
+    Why the type check: reasoning blocks and tool-call blocks sit beside the visible text,
+    and neither is something a customer reads. A block without a type is text, which is the
+    shape a provider-neutral message uses.
+    """
+    if isinstance(block, str):
+        return block
+    if not isinstance(block, dict):
+        return ""
+    if str(block.get("type") or "text").lower() != "text":
+        return ""
+    text = block.get("text")
+    return text if isinstance(text, str) else ""
 
 
 async def _final_values(graph: Any, session_id: str) -> dict[str, Any]:

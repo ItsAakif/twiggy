@@ -985,3 +985,282 @@ async def test_the_message_stream_carries_the_hazard_and_the_filter_drops_it(
     assert streamed == answer
     assert '"action"' not in streamed
     assert '"restaurants"' not in streamed
+
+
+# --- One closed message per text, and plain text in its content --------------------
+# Why these tests exist: a live run with the real model produced (defect 3) a message.end
+# whose content was a Python repr of the provider's content blocks, internal thought
+# signature included, and (defect 4) the same node-authored text twice, once as a delta
+# that no message.end ever closed, which the client renders as a bubble stuck pending.
+
+
+def opened_and_closed(
+    events: list[tuple[int, str, dict[str, Any]]],
+) -> tuple[dict[str, list[str]], dict[str, str]]:
+    """Collect the deltas per message id and the content each id was closed with."""
+    deltas: dict[str, list[str]] = {}
+    ends: dict[str, str] = {}
+    for _, event, data in events:
+        if event == "message.delta":
+            deltas.setdefault(data["message_id"], []).append(data["delta"])
+        elif event == "message.end":
+            assert data["message_id"] not in ends, "a message is closed exactly once"
+            ends[data["message_id"]] = data["content"]
+    return deltas, ends
+
+
+def assert_every_message_is_closed(events: list[tuple[int, str, dict[str, Any]]]) -> dict[str, str]:
+    """No orphan delta, and the end of a message repeats its deltas exactly."""
+    deltas, ends = opened_and_closed(events)
+    assert set(deltas) <= set(ends), (
+        f"an unclosed delta leaves a pending bubble: {sorted(set(deltas) - set(ends))}"
+    )
+    for identity, parts in deltas.items():
+        assert "".join(parts) == ends[identity], (
+            "the client overwrites the transcript with the end content, so it must be the "
+            f"whole text for {identity}"
+        )
+    return ends
+
+
+async def test_a_message_end_carries_plain_text_when_the_model_returns_blocks(
+    seeded_db: None,
+    chat_app: Any,
+    client: Any,
+    mcp_session_source: None,
+    eval_user: Any,
+    scripted_model: Any,
+) -> None:
+    """Block content becomes text, and the provider's extras never reach a frame.
+
+    The live model answered with a list of blocks (text plus a thought signature) and the
+    old code stringified the list, so the transcript showed a Python repr with the internal
+    signature in it. Here the scripted model answers in that same shape.
+    """
+    answer = "Sweet Corner 85 has a Masala Dosa for INR 272 with a 25 minute ETA."
+    user = await eval_user(diet="veg")
+    script(
+        scripted_model,
+        router=['{"action": "act"}'],
+        agent=[
+            AIMessage(
+                content=[
+                    {
+                        "type": "text",
+                        "text": answer,
+                        "index": 0,
+                        "extras": {"signature": "EqQBCqEBAinternalSignature"},
+                    }
+                ]
+            )
+        ],
+    )
+
+    _, _, events = await stream_turn(
+        client, user["headers"], {"session_id": "s-block-content", "message": "find a dosa"}
+    )
+
+    ends = assert_every_message_is_closed(events)
+    ended = payload_of(events, "message.end")
+    assert ended["content"] == answer
+    assert "Signature" not in ended["content"]
+    for marker in ("[{", "'type'", "extras", "signature", "EqQB"):
+        assert marker not in ended["content"], f"a repr of the blocks reached the client: {marker}"
+    assert len(ends) == 1, "one answer, one message"
+    assert list(ends.values()) == [answer]
+
+
+async def test_a_reasoning_block_is_not_read_out_loud(
+    seeded_db: None,
+    chat_app: Any,
+    client: Any,
+    mcp_session_source: None,
+    eval_user: Any,
+    scripted_model: Any,
+) -> None:
+    """A thought block beside the visible text stays internal.
+
+    Why: providers return reasoning blocks in the same list, and they carry wording the
+    customer was never meant to read. Only text blocks become frames.
+    """
+    user = await eval_user(diet="veg")
+    script(
+        scripted_model,
+        router=['{"action": "act"}'],
+        agent=[
+            AIMessage(
+                content=[
+                    {"type": "thought", "thought": "the customer is hungry and in a hurry"},
+                    {"type": "text", "text": "Sweet Corner 85 has a Masala Dosa for INR 272."},
+                ]
+            )
+        ],
+    )
+
+    _, _, events = await stream_turn(
+        client, user["headers"], {"session_id": "s-thought-block", "message": "find a dosa"}
+    )
+
+    ended = payload_of(events, "message.end")
+    assert ended["content"] == "Sweet Corner 85 has a Masala Dosa for INR 272."
+    streamed = "".join(data["delta"] for _, event, data in events if event == "message.delta")
+    assert "hungry" not in streamed, "a thought block is not read out loud"
+    assert streamed == "Sweet Corner 85 has a Masala Dosa for INR 272."
+
+
+async def test_a_node_authored_message_arrives_once_and_is_closed(
+    seeded_db: None,
+    chat_app: Any,
+    client: Any,
+    mcp_session_source: None,
+    eval_user: Any,
+    scripted_model: Any,
+) -> None:
+    """The placed order text is one message: one id, closed, and never a second bubble.
+
+    The message stream also carries the message the place node appended, so emitting the
+    same text again from the node update produced a duplicate with an unclosed id.
+    """
+    user = await eval_user(diet="veg")
+    session = "s-one-bubble"
+    script(
+        scripted_model,
+        router=['{"action": "act"}'],
+        agent=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_to_cart",
+                        "args": {"dish_id": VEG_SAFE_DISH},
+                        "id": "c1",
+                        "type": "tool_call",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "preview_order", "args": {}, "id": "c2", "type": "tool_call"}],
+            ),
+            AIMessage(content="Total INR 343. Shall I place it?"),
+        ],
+    )
+    await stream_turn(
+        client, user["headers"], {"session_id": session, "message": "order a masala dosa"}
+    )
+
+    script(scripted_model)
+    _, _, placed = await stream_turn(
+        client, user["headers"], {"session_id": session, "message": "yes"}
+    )
+
+    ends = assert_every_message_is_closed(placed)
+    order_text = [content for content in ends.values() if "Order placed" in content]
+    assert len(order_text) == 1, f"the order sentence was written {len(order_text)} times"
+    carriers = [
+        data["message_id"]
+        for _, event, data in placed
+        if event in ("message.delta", "message.end")
+        and "Order placed" in str(data.get("delta") or data.get("content") or "")
+    ]
+    assert len(set(carriers)) == 1, "one message per text, so one id"
+    assert payload_of(placed, "run.end")["message_id"] in ends
+
+
+async def test_a_decline_acknowledgment_is_one_closed_message(
+    seeded_db: None,
+    chat_app: Any,
+    client: Any,
+    mcp_session_source: None,
+    eval_user: Any,
+    scripted_model: Any,
+) -> None:
+    """The confirm node's prose is one message, closed, with one id."""
+    user = await eval_user(diet="veg")
+    session = "s-one-bubble-decline"
+    script(
+        scripted_model,
+        router=['{"action": "act"}'],
+        agent=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_to_cart",
+                        "args": {"dish_id": VEG_SAFE_DISH},
+                        "id": "c1",
+                        "type": "tool_call",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "preview_order", "args": {}, "id": "c2", "type": "tool_call"}],
+            ),
+            AIMessage(content="Total INR 343. Shall I place it?"),
+        ],
+    )
+    await stream_turn(
+        client, user["headers"], {"session_id": session, "message": "order a masala dosa"}
+    )
+
+    script(scripted_model)
+    _, _, declined = await stream_turn(
+        client, user["headers"], {"session_id": session, "message": "no"}
+    )
+
+    ends = assert_every_message_is_closed(declined)
+    acknowledgments = [content for content in ends.values() if "have not placed" in content]
+    assert len(acknowledgments) == 1
+    carriers = {
+        data["message_id"]
+        for _, event, data in declined
+        if event in ("message.delta", "message.end")
+        and "have not placed" in str(data.get("delta") or data.get("content") or "")
+    }
+    assert len(carriers) == 1, f"the acknowledgment must be one message, saw {carriers}"
+
+
+async def test_two_speaking_messages_in_one_turn_keep_their_own_identities(
+    seeded_db: None,
+    chat_app: Any,
+    client: Any,
+    mcp_session_source: None,
+    eval_user: Any,
+    scripted_model: Any,
+) -> None:
+    """Two answers in one turn are two closed messages, never crossed ids.
+
+    A turn can speak twice (text before a tool call, then the answer), and the client keys
+    its bubbles by message id, so each message must keep its own deltas and its own end.
+    """
+    first = "Let me look that up."
+    second = "Added one masala dosa to your cart."
+    user = await eval_user(diet="veg")
+    scripted_model.stream_pieces = 2
+    script(
+        scripted_model,
+        router=['{"action": "act"}'],
+        agent=[
+            AIMessage(
+                content=first,
+                tool_calls=[
+                    {
+                        "name": "add_to_cart",
+                        "args": {"dish_id": VEG_SAFE_DISH},
+                        "id": "c1",
+                        "type": "tool_call",
+                    }
+                ],
+            ),
+            AIMessage(content=second),
+        ],
+    )
+
+    _, _, events = await stream_turn(
+        client, user["headers"], {"session_id": "s-two-messages", "message": "add a dosa"}
+    )
+
+    ends = assert_every_message_is_closed(events)
+    assert sorted(ends.values()) == sorted([first, second])
+    assert len({data["message_id"] for _, event, data in events if event == "message.end"}) == 2

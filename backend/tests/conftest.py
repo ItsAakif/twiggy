@@ -422,6 +422,27 @@ def mcp_connect(app: FastAPI, mcp_running: None) -> McpConnect:
 # without the network and without touching an existing fixture's contract.
 
 
+def _blocks_text(content: list[Any]) -> str:
+    """The visible text of a content block list, the way a provider returns one."""
+    parts: list[str] = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and str(block.get("type") or "text") == "text":
+            text = block.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    return "".join(parts)
+
+
+def _block_extras(content: list[Any]) -> dict[str, Any]:
+    """The provider extras attached to the text block, such as a thought signature."""
+    for block in content:
+        if isinstance(block, dict) and isinstance(block.get("extras"), dict):
+            return dict(block["extras"])
+    return {}
+
+
 def _usage_block(usage: dict[str, int]) -> dict[str, int]:
     """The token block langchain expects, with the total always consistent."""
     block = dict(usage)
@@ -582,15 +603,28 @@ class ScriptedChatModel(BaseChatModel):
         """
         result = await self._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
         reply = result.generations[0].message
-        text = reply.content if isinstance(reply.content, str) else ""
+        content = reply.content
+        blocks = content if isinstance(content, list) else None
+        text = content if isinstance(content, str) else _blocks_text(content)
+        extras = _block_extras(blocks) if blocks is not None else {}
         calls = [dict(call) for call in (getattr(reply, "tool_calls", None) or [])]
         pieces = max(1, min(self.stream_pieces, len(text) or 1))
         size = max(1, len(text) // pieces) if text else 0
         groups = [text[index : index + size] for index in range(0, len(text), size)] if text else [""]
         for index, group in enumerate(groups):
             last = index == len(groups) - 1
+            if blocks is None:
+                streamed: Any = group
+            else:
+                # A streaming provider sends text blocks too. Only the final chunk carries
+                # the extras, which is how the aggregated message ends up with a signature
+                # beside its text, exactly the shape a live run produced.
+                block: dict[str, Any] = {"type": "text", "text": group}
+                if last and extras:
+                    block["extras"] = extras
+                streamed = [block]
             chunk = AIMessageChunk(
-                content=group,
+                content=streamed,
                 tool_calls=calls if index == 0 else [],
                 usage_metadata=reply.usage_metadata if last else None,
             )
