@@ -19,6 +19,18 @@ dependencies = [
     "pyjwt",
     "greenlet",
     "mcp==1.30.0",
+    # Genie agent: LangGraph for the graph, interrupt and checkpoint primitives.
+    "langgraph==1.3.6",
+    "langchain-core==1.9.6",
+    # Postgres checkpointer on psycopg 3, the same driver the rest of the service uses.
+    "langgraph-checkpoint-postgres==3.3.0",
+    # The agent reaches the real /mcp endpoint through this adapter.
+    "langchain-mcp-adapters==0.3.2",
+    # One model provider per deployment behind one factory; all three are pinned so a
+    # provider swap never needs a dependency change or an untested version.
+    "langchain-google-genai==4.6.1",
+    "langchain-openai==1.8.11",
+    "langchain-groq==1.2.1",
 ]
 
 [project.optional-dependencies]

@@ -9,7 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The fake secret shipped in .env.example; production must never run with it.
@@ -72,6 +72,54 @@ class Settings(BaseSettings):
     # Comma separated proxy addresses whose X-Forwarded-For header may be believed.
     trusted_proxy_ips: str = ""
 
+    # --- Genie agent (phase 5) -------------------------------------------------
+    # One provider switch for the whole agent: nothing else in the graph names a
+    # provider, so a swap is one environment change and one factory edit.
+    llm_provider: Literal["gemini", "openrouter", "groq"] = "gemini"
+    # Why flash-lite as the default: the free tier for the plain flash models has a
+    # very tight daily request cap, while the lite variants get the most generous
+    # quota and still support tool calling, which the agent requires. The exact
+    # model id and the per-project limits must be verified in the AI Studio console
+    # rate limit page before a live eval run; this value is only the default.
+    # Why 3.5 and not 2.5: gemini-2.5-flash-lite answers HTTP 404 for new users with
+    # "no longer available to new users", and that message points at 3.5-flash-lite
+    # (source: live API response against the owner's key, 2026-12-23). The same check
+    # confirmed that gemini-3.5-flash-lite supports tool calling, which the agent needs.
+    llm_model: str = "gemini-3.5-flash-lite"
+    # Zero for reproducible eval runs: tool choice and route choice must not wobble.
+    llm_temperature: float = 0.0
+    # Owner direction of 2026-12-22: gemini (gemini-3.5-flash-lite) is the default
+    # provider, superseding the earlier "Groq default" gate answer. The model id and the
+    # per-project limits must be confirmed in the provider console before a live run.
+    # A failing provider call is retried with exponential backoff, and every attempt is
+    # counted in the usage log so a rate limited run reports its retries honestly.
+    llm_max_attempts: int = 3
+    llm_retry_base_seconds: float = 0.5
+    # Provider keys are optional at startup so tests and imports never need one; a
+    # missing key fails when a live call is attempted, not when the process boots.
+    gemini_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
+
+    # How the agent reaches the eight tools. 'mcp' speaks the real /mcp endpoint
+    # over loopback with an internally minted token for the same user, so the
+    # assistant path and the external assistant path are literally the same server.
+    agent_tool_transport: Literal["mcp", "inprocess"] = "mcp"
+    # Empty means derive the loopback URL from api_port and mcp_path below.
+    agent_mcp_url: str = ""
+    agent_mcp_timeout_seconds: float = 30.0
+    # Per turn budgets: a stuck model must not spend an unbounded amount.
+    agent_max_model_calls: int = 8
+    agent_max_tool_calls: int = 12
+    # 'postgres' keeps a parked confirmation across restarts and workers; 'memory'
+    # is the fallback for tests and for a dev machine without a database.
+    checkpointer: Literal["postgres", "memory"] = "postgres"
+    # Server sent event heartbeat. Production streams ping every 15 seconds.
+    chat_ping_seconds: float = 15.0
+    # How many finished turns per process are kept for client_turn_id replay.
+    chat_turn_cache_size: int = 256
+    chat_max_message_chars: int = 2000
+
     @field_validator("database_url", "test_database_url")
     @classmethod
     def _require_psycopg_driver(cls, value: str) -> str:
@@ -105,6 +153,50 @@ class Settings(BaseSettings):
     @property
     def is_test(self) -> bool:
         return self.app_env == "test"
+
+    @property
+    def agent_mcp_endpoint(self) -> str:
+        """The URL the agent's MCP transport dials, loopback to this same process.
+
+        Why derived rather than required: the service must work on a laptop and on a
+        host without a second setting, and an explicit override stays available for a
+        deployment where the port differs from API_PORT.
+        """
+        if self.agent_mcp_url.strip():
+            return self.agent_mcp_url.strip()
+        path = self.mcp_path or "/mcp"
+        return f"http://127.0.0.1:{self.api_port}{path}"
+
+
+# Price per million tokens as (input, output), used to report a real cost per turn.
+# Sources read on 2026-12-22:
+# - Gemini Flash-Lite and Flash: Google AI Studio pricing page / the aggregated
+#   mirrors aicost.tools and pricepertoken.com that track it. The 3.5 Flash-Lite pair
+#   below carries the published Flash-Lite tier price forward, because the pricing page
+#   for that model id had no separate entry when this was written on 2026-12-23; confirm
+#   it on the AI Studio pricing page before publishing any cost figure.
+# - Groq llama-3.3-70b-versatile: Groq pricing page (0.59 / 0.79).
+# - OpenRouter passes the upstream provider price through, so the default entry is
+#   the OpenAI list price for gpt-4o-mini (0.15 / 0.60).
+# A model that is not listed here fails fast when a live model is built, because a
+# silent 0.00 in an eval report would be a false number.
+MODEL_PRICE_PER_MTOK: dict[str, dict[str, tuple[float, float]]] = {
+    "gemini": {
+        # Retired for new users per the live 404 on 2026-12-23, kept so an older
+        # configuration still prices rather than failing at startup.
+        "gemini-2.5-flash-lite": (0.10, 0.40),
+        "gemini-3.5-flash-lite": (0.10, 0.40),
+        "gemini-2.5-flash": (0.30, 2.50),
+    },
+    "openrouter": {
+        "openai/gpt-4o-mini": (0.15, 0.60),
+        "google/gemini-2.5-flash-lite": (0.10, 0.40),
+    },
+    "groq": {
+        "llama-3.3-70b-versatile": (0.59, 0.79),
+        "llama-3.1-8b-instant": (0.05, 0.08),
+    },
+}
 
 
 @lru_cache(maxsize=1)
