@@ -31,9 +31,6 @@ from app.core.config import Settings
 Provider = Literal["gemini", "openrouter", "groq"]
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-# Gemini thinking budget: the router and the ordering turns are short structured
-# decisions, so no extended reasoning is requested and the latency stays predictable.
-GEMINI_THINKING_BUDGET = 0
 
 KEY_SETTING: dict[str, str] = {
     "gemini": "gemini_api_key",
@@ -136,7 +133,9 @@ def build_chat_model(settings: Settings) -> BaseChatModel:
             model=settings.llm_model,
             temperature=settings.llm_temperature,
             google_api_key=key,
-            thinking_budget=GEMINI_THINKING_BUDGET,
+            # None omits thinkingConfig entirely: gemini-3.5-flash-lite rejects an
+            # explicit thinkingBudget=0 with 400, and its default is minimal thinking.
+            thinking_budget=settings.llm_thinking_budget,
         )
     if settings.llm_provider == "openrouter":
         from langchain_openai import ChatOpenAI

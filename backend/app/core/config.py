@@ -88,6 +88,13 @@ class Settings(BaseSettings):
     llm_model: str = "gemini-3.5-flash-lite"
     # Zero for reproducible eval runs: tool choice and route choice must not wobble.
     llm_temperature: float = 0.0
+    # Thinking budget for the gemini provider. None (the default) omits the field so
+    # the model keeps its own default: gemini-3.5-flash-lite rejects thinkingBudget=0
+    # with 400 INVALID_ARGUMENT (live API response against the owner's key,
+    # 2026-12-23), and the langchain workaround for that only covers the model name
+    # 'gemini-2.5-flash'. The unset default already means minimal thinking here.
+    # Set LLM_THINKING_BUDGET only for a model that accepts an explicit budget.
+    llm_thinking_budget: int | None = None
     # Owner direction of 2026-12-22: gemini (gemini-3.5-flash-lite) is the default
     # provider, superseding the earlier "Groq default" gate answer. The model id and the
     # per-project limits must be confirmed in the provider console before a live run.
@@ -119,6 +126,15 @@ class Settings(BaseSettings):
     # How many finished turns per process are kept for client_turn_id replay.
     chat_turn_cache_size: int = 256
     chat_max_message_chars: int = 2000
+
+    @field_validator("llm_thinking_budget", mode="before")
+    @classmethod
+    def _empty_thinking_budget_means_unset(cls, value: object) -> object:
+        # An empty or blank env line means "leave the field out of the request", not zero,
+        # because a trailing space in a hand edited .env must not break startup.
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("database_url", "test_database_url")
     @classmethod

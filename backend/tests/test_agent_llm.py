@@ -77,6 +77,48 @@ def test_each_provider_builds_its_own_model(
     assert not isinstance(model, MissingKeyChatModel)
 
 
+def test_the_gemini_model_omits_the_thinking_budget_by_default() -> None:
+    """gemini-3.5-flash-lite answers thinkingBudget=0 with 400 INVALID_ARGUMENT
+    (live API response, 2026-12-23), so the default must leave the field unset
+    and let the model keep its own minimal-thinking default."""
+    settings = Settings(
+        llm_provider="gemini",
+        llm_model="gemini-3.5-flash-lite",
+        gemini_api_key="test-key",
+    )
+
+    model = build_chat_model(settings)
+
+    assert getattr(model, "thinking_budget", None) is None
+
+
+def test_an_explicit_thinking_budget_is_honored() -> None:
+    """A model that accepts an explicit budget can still be pinned to one."""
+    settings = Settings(
+        llm_provider="gemini",
+        llm_model="gemini-3.5-flash-lite",
+        gemini_api_key="test-key",
+        llm_thinking_budget=256,
+    )
+
+    model = build_chat_model(settings)
+
+    assert getattr(model, "thinking_budget", None) == 256
+
+
+def test_an_empty_thinking_budget_env_line_means_unset() -> None:
+    """An empty or blank LLM_THINKING_BUDGET line must not parse as zero."""
+    for blank in ("", "   "):
+        settings = Settings(
+            llm_provider="gemini",
+            llm_model="gemini-3.5-flash-lite",
+            gemini_api_key="test-key",
+            llm_thinking_budget=blank,
+        )
+
+        assert settings.llm_thinking_budget is None
+
+
 def test_an_unpriced_model_fails_instead_of_reporting_zero() -> None:
     """A silent 0.00 in an eval report would be an invented number."""
     with pytest.raises(LlmConfigurationError) as failure:

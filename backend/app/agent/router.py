@@ -77,6 +77,11 @@ TURN_FAILED_MESSAGE = "the assistant could not finish this turn"
 SESSION_MISSING_MESSAGE = "no chat session matches that id"
 SESSION_UNREADABLE_MESSAGE = "the chat session store is not reachable right now"
 MAX_MESSAGE_CHARS_HARD_CAP = 8000
+# The nodes whose message text is written for the customer. Everything else in the graph
+# (the router, the profile load, the tool loop, the confirmation gate) produces state, not
+# conversation, so its text must never become a transcript frame. 'confirm' speaks only on
+# the decline path, where its acknowledgment prose is the answer the customer asked for.
+SPEAKING_NODES = frozenset({"agent", "clarify", "refuse", "place", "preview", "confirm"})
 
 # A confirmation is only ever a bare yes or a bare no. Anything longer is treated as an
 # edit, which re-previews the cart instead of spending the confirmation id: a misread
@@ -527,7 +532,7 @@ class TurnStream:
     def _handle(self, mode: str, chunk: Any) -> None:
         """Map one streamed item onto frames."""
         if mode == "messages":
-            text = _streamed_text(chunk[0])
+            text = streamed_delta(chunk)
             if not text:
                 return
             if self.delta_message_id is None:
@@ -565,6 +570,11 @@ class TurnStream:
                 self._absorb_usage(usage)
                 self._emit("usage", usage)
         for message in update.get("messages") or []:
+            if node not in SPEAKING_NODES:
+                # Why skip instead of filtering by type only: a node that does not speak
+                # has nothing to say to the customer, and shipping its text would put
+                # internal output on screen. Silence is the safe default for a new node.
+                continue
             if not isinstance(message, AIMessage):
                 continue
             content = message.content if isinstance(message.content, str) else str(message.content or "")
@@ -636,6 +646,32 @@ class TurnStream:
                 "latency_ms": int(max(0.0, (time.perf_counter() - self.started) * 1000)),
             },
         )
+
+
+def streamed_delta(chunk: Any) -> str:
+    """The customer visible text of one streamed item, or an empty string.
+
+    Why both the node and the message type have to agree: stream_mode "messages" carries
+    every chat model call in the graph, which is the agent's own answer, the router's
+    structured output, and (through langchain's function calling loop) the raw tool result
+    as a ToolMessage. A live run with a real streaming model showed all three reaching the
+    transcript as message.delta frames, and the committed frontend appends every delta
+    verbatim, so a customer would read internal JSON. Only an AI message from a speaking
+    node is text the customer asked for. AIMessage covers both shapes the stream produces:
+    a chunk while a provider streams, and the whole message when it does not.
+    """
+    if not isinstance(chunk, (tuple, list)) or len(chunk) < 2:
+        return ""
+    message, metadata = chunk[0], chunk[1]
+    if not isinstance(metadata, dict):
+        return ""
+    if metadata.get("langgraph_node") not in SPEAKING_NODES:
+        return ""
+    if not isinstance(message, AIMessage):
+        # A ToolMessage is the tool result langchain's function calling loop feeds back
+        # into the model, never something a customer reads.
+        return ""
+    return _streamed_text(message)
 
 
 def _streamed_text(message: Any) -> str:

@@ -14,10 +14,10 @@ import time
 from typing import Any
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 
 from app.agent.graph import pending_interrupt, session_owner_tag, thread_config
-from app.agent.router import TurnRegistry, match_decision
+from app.agent.router import TurnRegistry, match_decision, streamed_delta
 
 VEG_SAFE_DISH = "D0001"
 
@@ -560,3 +560,42 @@ def test_the_matcher_edges_never_read_a_hesitation_as_a_confirmation(
     one the ambiguous phrases fall to.
     """
     assert match_decision(text)["decision"] == expected
+
+
+# --- What may become a transcript delta -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("node", "message", "expected"),
+    [
+        ("agent", AIMessageChunk(content="Sweet Corner has"), "Sweet Corner has"),
+        ("agent", AIMessage(content="Sweet Corner has"), "Sweet Corner has"),
+        ("clarify", AIMessage(content="Which restaurant?"), "Which restaurant?"),
+        ("router", AIMessage(content='{"action": "act"}'), ""),
+        (
+            "agent",
+            ToolMessage(content='{"ok": true, "dishes": []}', tool_call_id="call_1"),
+            "",
+        ),
+        ("load_profile", AIMessage(content="internal note"), ""),
+    ],
+)
+def test_only_a_speaking_node_can_write_a_delta(
+    node: str, message: Any, expected: str
+) -> None:
+    """The router and the tool loop must never reach the transcript.
+
+    Why a unit test as well as a stream test: this pins the two conditions (the producing
+    node and the message type) that a live run proved were missing, and it does so without
+    a database, so a regression fails in milliseconds with a precise name.
+    """
+    chunk = (message, {"langgraph_node": node})
+
+    assert streamed_delta(chunk) == expected
+
+
+def test_a_chunk_without_metadata_is_not_a_delta() -> None:
+    """An unexpected stream shape is silence, never a guess."""
+    assert streamed_delta(AIMessage(content="text")) == ""
+    assert streamed_delta(("not a tuple pair",)) == ""
+    assert streamed_delta((AIMessage(content="text"), "metadata")) == ""

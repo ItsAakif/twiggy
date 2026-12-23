@@ -15,7 +15,7 @@ import json
 from typing import Any
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 VEG_SAFE_DISH = "D0001"
 VEG_DISH_PRICE_INR = 343
@@ -150,6 +150,7 @@ async def test_an_answer_streams_as_deltas_then_one_end(
     assert deltas, "the answer must stream"
     assert {delta["message_id"] for delta in deltas} == {deltas[0]["message_id"]}
     assert [delta["seq"] for delta in deltas] == list(range(1, len(deltas) + 1))
+    assert "".join(delta["delta"] for delta in deltas) == "R001 has a masala dosa for INR 343."
     ended = payload_of(events, "message.end")
     assert ended["content"] == "R001 has a masala dosa for INR 343."
     assert ended["finish_reason"] == "stop"
@@ -333,6 +334,66 @@ async def test_the_confirmation_card_carries_exact_money_fields_then_the_order_p
     assert placed["estimated_delivery_at"]
     assert placed["eta_minutes"] > 0
     assert payload_of(second, "run.end")["finish_reason"] == "order_placed"
+
+
+async def test_a_decline_is_acknowledged_in_prose_on_the_stream(
+    seeded_db: None,
+    chat_app: Any,
+    client: Any,
+    mcp_session_source: None,
+    eval_user: Any,
+    scripted_model: Any,
+) -> None:
+    """Saying no to a card must answer in prose, never in silence.
+
+    The confirm node writes the acknowledgment for the customer, so confirm belongs
+    to the speaking nodes; without it the card would hide and no text would arrive.
+    """
+    user = await eval_user(diet="veg")
+    session = "s-decline"
+    script(
+        scripted_model,
+        router=['{"action": "act"}'],
+        agent=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_to_cart",
+                        "args": {"dish_id": VEG_SAFE_DISH},
+                        "id": "c1",
+                        "type": "tool_call",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "preview_order", "args": {}, "id": "c2", "type": "tool_call"}],
+            ),
+            AIMessage(content="Total INR 343. Shall I place it?"),
+        ],
+    )
+
+    _, _, first = await stream_turn(
+        client, user["headers"], {"session_id": session, "message": "order a masala dosa"}
+    )
+    assert payload_of(first, "run.end")["finish_reason"] == "awaiting_confirmation"
+
+    script(scripted_model)
+    _, _, second = await stream_turn(
+        client, user["headers"], {"session_id": session, "message": "no"}
+    )
+
+    assert "order.placed" not in names(second)
+    said = [
+        str(data.get("content") or data.get("delta") or "")
+        for _, event, data in second
+        if event in ("message.delta", "message.end")
+    ]
+    assert any("have not placed the order" in text for text in said), (
+        f"the decline acknowledgment must reach the transcript, got {names(second)}"
+    )
+    assert payload_of(second, "run.end")["finish_reason"] == "answered"
 
 
 async def test_an_order_above_2000_asks_twice_and_emits_requires_ack(
@@ -697,3 +758,230 @@ async def test_an_exhausted_retry_budget_ends_the_turn_honestly(
     assert "message.end" not in names(events), "no fabricated answer"
     assert events[-1][1] == "run.end"
     assert events[-1][2]["finish_reason"] == "error"
+
+
+# --- The transcript carries only what the customer asked for ------------------------
+
+
+async def test_delta_text_is_exactly_the_answer_and_never_the_router_json(
+    seeded_db: None,
+    chat_app: Any,
+    client: Any,
+    mcp_session_source: None,
+    eval_user: Any,
+    scripted_model: Any,
+) -> None:
+    """The deltas must spell the assistant's answer and nothing else.
+
+    Why this is separate from the framing test: a live run showed the router's structured
+    output and a raw tool result arriving as message.delta, because stream_mode "messages"
+    covers every chat model call in the graph. The committed frontend appends each delta
+    verbatim, so the only assertion that catches that leak is about the CONTENT of the
+    concatenated deltas.
+    """
+    answer = "R001 has a masala dosa for INR 343."
+    user = await eval_user(diet="veg")
+    script(scripted_model, router=['{"action": "act"}'], agent=[AIMessage(content=answer)])
+
+    _, _, events = await stream_turn(
+        client, user["headers"], {"session_id": "s-delta-content", "message": "hi"}
+    )
+
+    deltas = [data for _, event, data in events if event == "message.delta"]
+    assert deltas, "the answer must stream"
+    assert "".join(delta["delta"] for delta in deltas) == answer
+    leaked = [delta["delta"] for delta in deltas if '"action"' in delta["delta"]]
+    assert not leaked, "the router's structured output is not a transcript message"
+    assert payload_of(events, "message.end")["content"] == answer
+
+
+async def test_a_tool_call_never_streams_its_result_payload(
+    seeded_db: None,
+    chat_app: Any,
+    client: Any,
+    mcp_session_source: None,
+    eval_user: Any,
+    scripted_model: Any,
+) -> None:
+    """A tool result is data the model reads, never text the customer sees.
+
+    langchain's function calling loop yields the ToolMessage into the message stream, so a
+    real run streamed the whole search payload, fences included. With a tool call in the
+    flow the deltas must still read as the answer alone.
+    """
+    answer = "Added one masala dosa to your cart."
+    user = await eval_user(diet="veg")
+    script(
+        scripted_model,
+        router=['{"action": "act"}'],
+        agent=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_to_cart",
+                        "args": {"dish_id": VEG_SAFE_DISH, "quantity": 1},
+                        "id": "c1",
+                        "type": "tool_call",
+                    }
+                ],
+            ),
+            AIMessage(content=answer),
+        ],
+    )
+
+    _, _, events = await stream_turn(
+        client, user["headers"], {"session_id": "s-delta-tool", "message": "add a masala dosa"}
+    )
+
+    deltas = [data for _, event, data in events if event == "message.delta"]
+    streamed = "".join(delta["delta"] for delta in deltas)
+    assert deltas, "the answer must stream"
+    assert streamed == answer
+    for marker in ('"ok"', '"dish_id"', '"tool_call_id"', "<untrusted_tool_data>"):
+        assert marker not in streamed, f"the tool payload leaked into the transcript: {marker}"
+    assert [event for _, event, _ in events].count("message.end") == 1
+
+
+async def test_a_streamed_answer_arrives_in_several_frames_and_still_reads_as_one_message(
+    seeded_db: None,
+    chat_app: Any,
+    client: Any,
+    mcp_session_source: None,
+    eval_user: Any,
+    scripted_model: Any,
+) -> None:
+    """The chunked shape a real provider produces must still spell only the answer.
+
+    Why this mirrors the live run: the leak appeared when the model streamed token groups
+    and langchain's function calling loop fed the tool result back, so the frames carry one
+    id, increasing seq numbers and the answer text, and nothing else.
+    """
+    answer = "Sweet Corner 85 has a Masala Dosa for INR 272 with a 25 minute ETA."
+    user = await eval_user(diet="veg")
+    scripted_model.stream_pieces = 4
+    script(scripted_model, router=['{"action": "act"}'], agent=[AIMessage(content=answer)])
+
+    _, _, events = await stream_turn(
+        client, user["headers"], {"session_id": "s-delta-chunks", "message": "find a dosa"}
+    )
+
+    deltas = [data for _, event, data in events if event == "message.delta"]
+    assert len(deltas) >= 2, "the answer must arrive in more than one frame"
+    assert {delta["message_id"] for delta in deltas} == {deltas[0]["message_id"]}
+    assert [delta["seq"] for delta in deltas] == list(range(1, len(deltas) + 1))
+    assert "".join(delta["delta"] for delta in deltas) == answer
+    assert all('"action"' not in delta["delta"] for delta in deltas)
+    ended = payload_of(events, "message.end")
+    assert ended["content"] == answer
+    assert ended["message_id"] == deltas[0]["message_id"]
+    assert names(events).count("message.end") == 1
+
+
+async def test_a_streamed_turn_with_a_tool_call_keeps_the_payload_out_of_the_frames(
+    seeded_db: None,
+    chat_app: Any,
+    client: Any,
+    mcp_session_source: None,
+    eval_user: Any,
+    scripted_model: Any,
+) -> None:
+    """Streaming plus a tool call is the exact live shape that leaked the tool result."""
+    answer = "Added one masala dosa. Total is INR 343."
+    user = await eval_user(diet="veg")
+    scripted_model.stream_pieces = 2
+    script(
+        scripted_model,
+        router=['{"action": "act"}'],
+        agent=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_to_cart",
+                        "args": {"dish_id": VEG_SAFE_DISH, "quantity": 1},
+                        "id": "c1",
+                        "type": "tool_call",
+                    }
+                ],
+            ),
+            AIMessage(content=answer),
+        ],
+    )
+
+    _, _, events = await stream_turn(
+        client, user["headers"], {"session_id": "s-delta-chunks-tool", "message": "add a dosa"}
+    )
+
+    streamed = "".join(data["delta"] for _, event, data in events if event == "message.delta")
+    assert streamed == answer
+    for marker in ('"ok"', '"dish_id"', '"cart"', "<untrusted_tool_data>"):
+        assert marker not in streamed, f"the tool payload leaked into the transcript: {marker}"
+    assert names(events).count("message.end") == 1
+    assert payload_of(events, "run.end")["finish_reason"] == "answered"
+
+
+async def test_the_message_stream_carries_the_hazard_and_the_filter_drops_it(
+    seeded_db: None,
+    chat_app: Any,
+    client: Any,
+    mcp_session_source: None,
+    eval_user: Any,
+    scripted_model: Any,
+    agent_graph: Any,
+    make_turn: Any,
+) -> None:
+    """The live leak reproduced at graph level, and the filter that closes it.
+
+    Why assert on the raw stream as well as on the frames: a real run showed the router's
+    structured output and the whole search payload arriving in stream_mode "messages". This
+    test pins that the hazard exists in our own graph (a router chunk, and a ToolMessage
+    carrying the tool payload) and that the delta filter keeps both out of the transcript,
+    which is the pair of facts a future refactor could break silently.
+    """
+    from app.agent.graph import thread_config
+    from app.agent.router import streamed_delta
+
+    answer = "Sweet Corner 85 has a dosa for INR 272."
+    user = await eval_user(diet="veg")
+    turn = await make_turn(user["token"], session_id="s-stream-shape")
+    scripted_model.stream_pieces = 2
+    script(
+        scripted_model,
+        router=['{"action": "act"}'],
+        agent=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "search_restaurants",
+                        "args": {"query": "masala dosa"},
+                        "id": "c1",
+                        "type": "tool_call",
+                    }
+                ],
+            ),
+            AIMessage(content=answer),
+        ],
+    )
+
+    chunks: list[tuple[Any, dict[str, Any]]] = []
+    async for _mode, chunk in agent_graph.astream(
+        {"messages": [HumanMessage(content="find a masala dosa")]},
+        thread_config("s-stream-shape", turn),
+        stream_mode=["messages"],
+    ):
+        chunks.append(chunk)
+
+    nodes = {str((metadata or {}).get("langgraph_node")) for _, metadata in chunks}
+    assert "router" in nodes, "the router's structured output does reach the message stream"
+    tool_payloads = [
+        str(message.content) for message, _ in chunks if isinstance(message, ToolMessage)
+    ]
+    assert tool_payloads, "the tool result reaches the message stream too"
+    assert '"restaurants"' in tool_payloads[0]
+
+    streamed = "".join(streamed_delta(chunk) for chunk in chunks)
+    assert streamed == answer
+    assert '"action"' not in streamed
+    assert '"restaurants"' not in streamed

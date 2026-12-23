@@ -23,7 +23,8 @@ import pytest
 from fastapi import FastAPI
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessageChunk
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -495,6 +496,9 @@ class ScriptedChatModel(BaseChatModel):
     agent_fallback: str = "Okay."
     # Lets a test hold a turn open long enough for the stream heartbeat to fire.
     delay_seconds: float = 0.0
+    # How many chunks an answer arrives in. A real provider streams token groups, which is
+    # the shape that leaked router output into the transcript, so a test can reproduce it.
+    stream_pieces: int = 1
     # When set, calls fail; fail_times limits how many, zero means every call.
     failure_message: str | None = None
     failure_kind: str = "configuration"
@@ -560,6 +564,37 @@ class ScriptedChatModel(BaseChatModel):
         if self.delay_seconds:
             await asyncio.sleep(self.delay_seconds)
         return self._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+    async def _astream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Answer in chunks, the way a provider streams one.
+
+        Why this exists: langgraph's messages stream mode carries token chunks, and the live
+        run that found the delta leak used exactly that shape. A scripted model that streams
+        keeps the chunked path, and the frames built from it, testable without a key. The
+        whole answer arrives as one chunk by default and in stream_pieces chunks when a test
+        asks for the token group shape, so existing tests keep one frame.
+        """
+        result = await self._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
+        reply = result.generations[0].message
+        text = reply.content if isinstance(reply.content, str) else ""
+        calls = [dict(call) for call in (getattr(reply, "tool_calls", None) or [])]
+        pieces = max(1, min(self.stream_pieces, len(text) or 1))
+        size = max(1, len(text) // pieces) if text else 0
+        groups = [text[index : index + size] for index in range(0, len(text), size)] if text else [""]
+        for index, group in enumerate(groups):
+            last = index == len(groups) - 1
+            chunk = AIMessageChunk(
+                content=group,
+                tool_calls=calls if index == 0 else [],
+                usage_metadata=reply.usage_metadata if last else None,
+            )
+            yield ChatGenerationChunk(message=chunk)
 
 
 @pytest.fixture
