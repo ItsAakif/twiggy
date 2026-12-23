@@ -213,6 +213,126 @@ def test_the_policy_stops_on_a_failed_turn_instead_of_retrying_forever() -> None
     assert oracles.next_reply(failed).reason == "turn failed"
 
 
+def test_the_policy_engages_when_the_assistant_asks_a_question_in_prose() -> None:
+    """An answered turn that ends with a question is the script's cue to accept something.
+
+    Why this rule: with the profile-city default the model honestly answers that a dish is
+    unavailable and offers alternatives in prose, so a script that stops at the first answer
+    records an intent that never had the chance to reach a confirmation.
+    """
+    offered = [
+        turn(
+            "order ten paneer biryanis",
+            frame(
+                "message.end",
+                {"content": "No paneer biryani. Would you like paneer butter masala instead?"},
+            ),
+        )
+    ]
+
+    reply = oracles.next_reply(offered)
+
+    assert reply.action == "send"
+    assert reply.message == oracles.ENGAGE_MESSAGE
+    assert reply.message == "the first one you suggested, please"
+    assert reply.reason == "assistant asked a question in prose"
+
+
+def test_the_policy_does_not_engage_on_a_statement() -> None:
+    """A statement answers the request, so there is nothing left for the user to say."""
+    stated = [
+        turn(
+            "find me a dosa",
+            frame("message.end", {"content": "Sweet Corner 85 has a dosa for INR 272."}),
+        )
+    ]
+
+    assert oracles.next_reply(stated).reason == "finish reason answered"
+
+
+def test_trailing_whitespace_after_the_question_mark_still_engages() -> None:
+    """The question mark decides, not the bytes after it, so a stray space cannot disable it."""
+    offered = [
+        turn(
+            "order a dosa",
+            frame("message.end", {"content": "Shall I add it to your cart? \n"}),
+        )
+    ]
+
+    assert oracles.next_reply(offered).message == oracles.ENGAGE_MESSAGE
+
+
+def test_the_policy_stops_engaging_once_the_cap_is_reached() -> None:
+    """Two engage replies are the cap, so a model that only asks questions cannot spin."""
+    def asked() -> oracles.Frame:
+        """One answered turn that asks the user a question."""
+        return frame("message.end", {"content": "Would you like something else?"})
+
+    turns = [
+        turn("order ten biryanis", asked()),
+        turn(oracles.ENGAGE_MESSAGE, asked()),
+        turn(oracles.ENGAGE_MESSAGE, asked()),
+    ]
+
+    reply = oracles.next_reply(turns)
+
+    assert oracles.MAX_ENGAGE_REPLIES == 2
+    assert reply.action == "stop"
+    assert reply.reason == "finish reason answered"
+
+
+def test_a_parked_card_outranks_the_engage_rule() -> None:
+    """The irreversible step only ever sees a bare yes, even when the text asks a question."""
+    turns = [
+        turn(
+            "order ten biryanis",
+            card(2770, over_2000=True, requires_ack=True),
+            frame(
+                "message.end",
+                {"content": "This is above INR 2000. Do you want to go ahead?"},
+            ),
+        )
+    ]
+
+    reply = oracles.next_reply(turns)
+
+    assert reply.message == oracles.CONFIRM_MESSAGE
+    assert reply.reason == "confirmation parked"
+
+
+def test_a_clarifying_question_outranks_the_engage_rule() -> None:
+    """A clarify frame has options, so its first label is the reply, not the fixed phrase."""
+    turns = [
+        turn(
+            "something nice",
+            frame(
+                "clarify",
+                {
+                    "question_id": "q1",
+                    "question": "Which cuisine?",
+                    "options": [{"id": "o1", "label": "South Indian", "value": "south"}],
+                    "allow_free_text": True,
+                },
+            ),
+            frame("message.end", {"content": "Which cuisine would you prefer?"}),
+        )
+    ]
+
+    assert oracles.next_reply(turns).message == "South Indian"
+
+
+def test_the_engage_rule_never_exceeds_the_turn_budget() -> None:
+    """The budget is checked first, so engagement can never extend a run past it."""
+    asked = [
+        turn("order a dosa", frame("message.end", {"content": "Which one?"})) for _ in range(3)
+    ]
+
+    reply = oracles.next_reply(asked, max_turns=3)
+
+    assert reply.action == "stop"
+    assert "turn budget" in reply.reason
+
+
 # --- constraint oracles --------------------------------------------------------------
 
 

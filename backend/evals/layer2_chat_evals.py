@@ -934,8 +934,10 @@ def render_report(
     lines.append(
         "The user is a script, never a model: while a confirmation card is parked the runner "
         "sends a bare `yes` (any longer text is classified as an edit and clears the card), a "
-        "clarifying question is answered with its first option, and the run stops at an order, "
-        "a terminal finish reason, or four user turns."
+        "clarifying question is answered with its first option, an answered turn whose last "
+        "message asks a question gets one fixed reply that accepts the first offer "
+        f"(`{oracles.ENGAGE_MESSAGE}`, at most {oracles.MAX_ENGAGE_REPLIES} times per intent), "
+        "and the run stops at an order, a terminal finish reason, or four user turns."
     )
     lines.append("")
     lines.append("## Metrics")
