@@ -47,7 +47,7 @@ export function ChatView({ onViewOrders }: { onViewOrders: () => void }) {
     if (element) {
       element.scrollTop = element.scrollHeight;
     }
-  }, [state.messages, state.trace, state.clarify, state.confirm, state.placedOrder]);
+  }, [state.messages, state.trace, state.clarify, state.confirm, state.placedOrder, state.orderStatus]);
 
   const streaming = state.streaming;
 
@@ -85,7 +85,11 @@ export function ChatView({ onViewOrders }: { onViewOrders: () => void }) {
         ) : null}
 
         {state.placedOrder ? (
-          <OrderPlacedCard order={state.placedOrder} onViewOrders={onViewOrders} />
+          <OrderPlacedCard
+            order={state.placedOrder}
+            liveStatus={state.orderStatus}
+            onViewOrders={onViewOrders}
+          />
         ) : null}
 
         {state.streamError ? <StreamErrorNote message={state.streamError.message} /> : null}

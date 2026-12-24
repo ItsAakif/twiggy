@@ -6,6 +6,7 @@ import { useState } from 'react';
 import type {
   ClarifyEvent,
   OrderPlacedEvent,
+  OrderStatusEvent,
 } from '../../types';
 import type { ChatMessage, ConfirmState, ToolTraceEntry } from '../../state/chatReducer';
 import { formatClock, formatDayTime, formatEta, statusLabel, warningText } from '../../utils/format';
@@ -200,11 +201,20 @@ export function ConfirmCard({
 
 export function OrderPlacedCard({
   order,
+  liveStatus,
   onViewOrders,
 }: {
   order: OrderPlacedEvent;
+  liveStatus?: OrderStatusEvent | null;
   onViewOrders: () => void;
 }) {
+  // Live tracking renders only for the order this card belongs to. Catch-up or
+  // stray order.status frames for an earlier order are ignored here; the orders
+  // view covers those. The status word is always present, so the line is never
+  // color-only, and terminal states drop the ETA. Once a matching live frame
+  // exists, the static Status row hides so the card never shows two disagreeing
+  // statuses (for example "Placed" next to "Cancelled").
+  const showLiveTracking = liveStatus != null && liveStatus.order_id === order.order_id;
   return (
     <section className="order-placed-card" aria-label="Order placed">
       <h3 className="headline-sm">
@@ -229,10 +239,12 @@ export function OrderPlacedCard({
           <dt className="bill-label">Total</dt>
           <dd className="bill-value tnum">{formatInr(order.total_inr)}</dd>
         </div>
-        <div className="bill-row">
-          <dt className="bill-label">Status</dt>
-          <dd className="bill-value">{statusLabel(order.status)}</dd>
-        </div>
+        {!showLiveTracking ? (
+          <div className="bill-row">
+            <dt className="bill-label">Status</dt>
+            <dd className="bill-value">{statusLabel(order.status)}</dd>
+          </div>
+        ) : null}
         <div className="bill-row">
           <dt className="bill-label">ETA</dt>
           <dd className="bill-value tnum">{formatEta(order.eta_minutes)}</dd>
@@ -242,6 +254,18 @@ export function OrderPlacedCard({
           <dd className="bill-value">{formatDayTime(order.estimated_delivery_at)}</dd>
         </div>
       </dl>
+      {/* The live region stays mounted from the moment the card appears so the
+          first frame is announced reliably; only its content is conditional. */}
+      <p className="hint" aria-live="polite">
+        {showLiveTracking && liveStatus ? (
+          <>
+            Live tracking: <strong>{statusLabel(liveStatus.status)}</strong>
+            {liveStatus.is_terminal ? null : (
+              <span className="tnum">, {formatEta(liveStatus.eta_minutes_remaining)} remaining</span>
+            )}
+          </>
+        ) : null}
+      </p>
       <p className="hint">All amounts in {order.currency}.</p>
       {order.tracking_url ? (
         // Only http(s) URLs become links; anything else renders as plain text so

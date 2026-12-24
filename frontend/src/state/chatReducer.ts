@@ -241,9 +241,20 @@ function reduceEvent(state: ChatState, event: ChatStreamEvent): ChatState {
     case 'confirm.request':
       return { ...state, confirm: { ...event.data, acknowledged: false } };
     case 'order.placed':
-      return { ...state, placedOrder: event.data, confirm: null };
-    case 'order.status':
-      return { ...state, orderStatus: event.data };
+      // A new placed order starts a fresh tracking slot; any previous frame belongs
+      // to the earlier order and must not sit in the slot for the new card.
+      return { ...state, placedOrder: event.data, confirm: null, orderStatus: null };
+    case 'order.status': {
+      const data = event.data;
+      // The chat shows a single placed-order card, so a frame for a different order
+      // must not overwrite the tracked one (the orders view covers the rest). The
+      // card keeps its own order_id match as a second guard. Before any order.placed
+      // in this session, catch-up frames are stored as-is.
+      if (state.placedOrder && data.order_id !== state.placedOrder.order_id) {
+        return state;
+      }
+      return { ...state, orderStatus: data };
+    }
     case 'usage':
       return { ...state, usage: event.data };
     case 'error':

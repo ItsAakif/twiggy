@@ -222,3 +222,102 @@ describe('chatReducer stream-closed', () => {
     expect(closed.finishReason).toBe('error');
   });
 });
+
+describe('chatReducer order.status (live tracking)', () => {
+  const statusFrame = (overrides: Record<string, unknown> = {}): ChatStreamEvent => ({
+    event: 'order.status',
+    data: {
+      order_id: 'o1',
+      status: 'ACCEPTED',
+      at: '2026-12-22T10:02:00Z',
+      eta_minutes_remaining: 28,
+      is_terminal: false,
+      ...overrides,
+    },
+  });
+
+  it('stores the live status and replaces it on each new frame', () => {
+    const first = reduceAll([statusFrame()]);
+    expect(first.orderStatus).toMatchObject({
+      order_id: 'o1',
+      status: 'ACCEPTED',
+      eta_minutes_remaining: 28,
+      is_terminal: false,
+    });
+    const second = chatReducer(first, {
+      type: 'stream-event',
+      event: statusFrame({ status: 'OUT_FOR_DELIVERY', eta_minutes_remaining: 12 }),
+    });
+    expect(second.orderStatus).toMatchObject({ status: 'OUT_FOR_DELIVERY', eta_minutes_remaining: 12 });
+  });
+
+  it('keeps the live status across run.start and run.end so catch-up and post-run frames still render', () => {
+    // Catch-up frames arrive between run.start and the first delta; live change
+    // frames arrive after run.end while the watch window is open.
+    const afterCatchUp = reduceAll([runStart(), statusFrame({ status: 'PREPARING' })]);
+    expect(afterCatchUp.orderStatus?.status).toBe('PREPARING');
+    const afterRunEnd = chatReducer(afterCatchUp, { type: 'stream-event', event: runEnd('answered') });
+    expect(afterRunEnd.orderStatus?.status).toBe('PREPARING');
+    const nextRun = chatReducer(afterRunEnd, { type: 'stream-event', event: runStart('s1', 'r2') });
+    expect(nextRun.orderStatus?.status).toBe('PREPARING');
+  });
+
+  it('records terminal frames with is_terminal so the card can drop the ETA', () => {
+    const state = reduceAll([statusFrame({ status: 'DELIVERED', is_terminal: true, eta_minutes_remaining: 0 })]);
+    expect(state.orderStatus).toMatchObject({ status: 'DELIVERED', is_terminal: true });
+  });
+
+  const orderPlaced = (orderId: string): ChatStreamEvent => ({
+    event: 'order.placed',
+    data: {
+      order_id: orderId,
+      status: 'PLACED',
+      total_inr: 686,
+      currency: 'INR',
+      eta_minutes: 30,
+      estimated_delivery_at: '2026-12-22T10:35:00Z',
+      restaurant_name: 'Meghana Foods',
+      tracking_url: null,
+    },
+  });
+
+  it('ignores frames for a different order once a placed order exists', () => {
+    const tracking = reduceAll([orderPlaced('o1'), statusFrame({ status: 'ACCEPTED' })]);
+    expect(tracking.orderStatus).toMatchObject({ order_id: 'o1', status: 'ACCEPTED' });
+    const foreign = chatReducer(tracking, {
+      type: 'stream-event',
+      event: statusFrame({ order_id: 'o999', status: 'DELIVERED', is_terminal: true }),
+    });
+    // The foreign frame must not overwrite the tracked order's status.
+    expect(foreign.orderStatus).toMatchObject({ order_id: 'o1', status: 'ACCEPTED' });
+  });
+
+  it('ignores a foreign frame even when no frame for the placed order has arrived yet', () => {
+    const placed = reduceAll([orderPlaced('o1')]);
+    const foreign = chatReducer(placed, {
+      type: 'stream-event',
+      event: statusFrame({ order_id: 'o999' }),
+    });
+    expect(foreign.orderStatus).toBeNull();
+  });
+
+  it('clears the tracking slot when a new order is placed', () => {
+    const tracking = reduceAll([orderPlaced('o1'), statusFrame({ status: 'OUT_FOR_DELIVERY' })]);
+    expect(tracking.orderStatus).not.toBeNull();
+    const replugged = chatReducer(tracking, { type: 'stream-event', event: orderPlaced('o2') });
+    expect(replugged.placedOrder?.order_id).toBe('o2');
+    expect(replugged.orderStatus).toBeNull();
+    // Frames for the old order are now foreign and ignored; the new order's own
+    // frames are stored.
+    const oldFrame = chatReducer(replugged, {
+      type: 'stream-event',
+      event: statusFrame({ order_id: 'o1', status: 'DELIVERED', is_terminal: true }),
+    });
+    expect(oldFrame.orderStatus).toBeNull();
+    const newFrame = chatReducer(oldFrame, {
+      type: 'stream-event',
+      event: statusFrame({ order_id: 'o2', status: 'ACCEPTED' }),
+    });
+    expect(newFrame.orderStatus).toMatchObject({ order_id: 'o2', status: 'ACCEPTED' });
+  });
+});

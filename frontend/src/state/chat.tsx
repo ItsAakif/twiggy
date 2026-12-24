@@ -91,11 +91,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (cause instanceof DOMException && cause.name === 'AbortError') {
           return;
         }
-        dispatch({ type: 'stream-failed', message: toApiError(cause).message });
+        // Only the current attempt may fail the UI. A superseded stream's late
+        // error must not clobber a newer turn that is genuinely streaming.
+        if (lastAttemptRef.current?.clientTurnId === clientTurnId) {
+          dispatch({ type: 'stream-failed', message: toApiError(cause).message });
+        }
       } finally {
-        // Whatever ended the reader loop, the turn is over: run.end normally lands
-        // first, and this clears streaming when it did not.
-        dispatch({ type: 'stream-closed' });
+        // Same currency guard on close: when the order-watch window keeps an older
+        // response open past its run.end, the input re-enables and a newer turn can
+        // start; that older stream hitting EOF must not clear the newer turn's
+        // streaming state or plant a spurious early-close error. The superseded
+        // stream itself is never aborted, so its late order.status frames keep
+        // arriving through onEvent.
+        if (lastAttemptRef.current?.clientTurnId === clientTurnId) {
+          dispatch({ type: 'stream-closed' });
+        }
       }
     },
     [setCart],

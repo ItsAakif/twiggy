@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { OrderPlacedEvent } from '../../types';
+import type { OrderPlacedEvent, OrderStatusEvent } from '../../types';
 import type { ConfirmState } from '../../state/chatReducer';
 import { ConfirmCard, OrderPlacedCard } from './chatParts';
 
@@ -107,5 +107,89 @@ describe('OrderPlacedCard tracking link', () => {
     );
     expect(html).not.toContain('href="javascript:');
     expect(html).toContain('Tracking reference');
+  });
+});
+
+describe('OrderPlacedCard live tracking line', () => {
+  const liveFrame = (overrides: Partial<OrderStatusEvent> = {}): OrderStatusEvent => ({
+    order_id: 'o1',
+    status: 'ACCEPTED',
+    at: '2026-12-22T10:02:00Z',
+    eta_minutes_remaining: 28,
+    is_terminal: false,
+    ...overrides,
+  });
+
+  function renderCard(liveStatus: OrderStatusEvent | null): string {
+    return renderToStaticMarkup(
+      <OrderPlacedCard order={PLACED} liveStatus={liveStatus} onViewOrders={() => {}} />,
+    );
+  }
+
+  it('renders the status word and remaining ETA when the frame matches the placed order', () => {
+    const html = renderCard(liveFrame({ status: 'OUT_FOR_DELIVERY', eta_minutes_remaining: 12 }));
+    expect(html).toContain('Live tracking');
+    expect(html).toContain('Out for delivery');
+    expect(html).toContain('12 min remaining');
+  });
+
+  it('shows the terminal treatment without the ETA when is_terminal is true', () => {
+    const html = renderCard(
+      liveFrame({ status: 'DELIVERED', is_terminal: true, eta_minutes_remaining: 0 }),
+    );
+    expect(html).toContain('Live tracking');
+    expect(html).toContain('Delivered');
+    expect(html).not.toContain('min remaining');
+  });
+
+  it('shows the cancelled word without the ETA for a terminal cancellation', () => {
+    const html = renderCard(liveFrame({ status: 'CANCELLED', is_terminal: true }));
+    expect(html).toContain('Cancelled');
+    expect(html).not.toContain('min remaining');
+  });
+
+  it('does not render the line when the order_id does not match the placed order', () => {
+    const html = renderCard(liveFrame({ order_id: 'o999' }));
+    expect(html).not.toContain('Live tracking');
+    // The live region itself stays mounted so the first real frame is announced.
+    expect(html).toContain('aria-live="polite"');
+  });
+
+  it('renders no line when there is no live status frame, but keeps the region mounted', () => {
+    const html = renderCard(null);
+    expect(html).not.toContain('Live tracking');
+    expect(html).toContain('aria-live="polite"');
+    const withoutProp = renderToStaticMarkup(
+      <OrderPlacedCard order={PLACED} onViewOrders={() => {}} />,
+    );
+    expect(withoutProp).not.toContain('Live tracking');
+    expect(withoutProp).toContain('aria-live="polite"');
+  });
+
+  it('updates the line when a new order.status frame arrives', () => {
+    const first = renderCard(liveFrame({ status: 'ACCEPTED', eta_minutes_remaining: 28 }));
+    const second = renderCard(liveFrame({ status: 'PREPARING', eta_minutes_remaining: 20 }));
+    expect(first).toContain('Accepted');
+    expect(first).toContain('28 min remaining');
+    expect(second).toContain('Preparing');
+    expect(second).toContain('20 min remaining');
+    expect(second).not.toContain('Accepted');
+  });
+
+  it('shows the static status row only until a matching live frame exists', () => {
+    const staticHtml = renderCard(null);
+    expect(staticHtml).toContain('>Status<');
+    expect(staticHtml).toContain('>Placed<');
+    const liveHtml = renderCard(liveFrame({ status: 'PREPARING' }));
+    expect(liveHtml).not.toContain('>Status<');
+    expect(liveHtml).not.toContain('>Placed<');
+    expect(liveHtml).toContain('Live tracking');
+  });
+
+  it('never shows two disagreeing statuses on the card', () => {
+    const html = renderCard(liveFrame({ status: 'CANCELLED', is_terminal: true }));
+    expect(html).toContain('Cancelled');
+    expect(html).not.toContain('>Placed<');
+    expect(html).not.toContain('>Status<');
   });
 });

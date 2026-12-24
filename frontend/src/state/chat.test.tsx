@@ -48,6 +48,11 @@ function ChatPane() {
   return (
     <div>
       <p data-testid="session">{state.sessionId ?? 'none'}</p>
+      <p data-testid="streaming">{String(state.streaming)}</p>
+      <p data-testid="finish">{state.finishReason ?? 'none'}</p>
+      <p data-testid="live">
+        {state.orderStatus ? `${state.orderStatus.order_id}:${state.orderStatus.status}` : 'none'}
+      </p>
       {state.messages.map((message) => (
         <p key={message.id} data-testid="msg">
           {message.content}
@@ -108,6 +113,11 @@ function click(testId: string): void {
     throw new Error(`missing element ${testId}`);
   }
   element.click();
+}
+
+function text(testId: string): string {
+  const element = container.querySelector(`[data-testid="${testId}"]`);
+  return element ? (element.textContent ?? '') : '';
 }
 
 describe('ChatProvider session persistence', () => {
@@ -177,5 +187,108 @@ describe('ChatProvider client_turn_id dedupe', () => {
     const fourthId = (streamMock.mock.calls[3][0] as { body: { client_turn_id: string } }).body
       .client_turn_id;
     expect(fourthId).not.toBe(firstId);
+  });
+});
+
+describe('ChatProvider overlapping streams (order-watch window)', () => {
+  it('keeps the newer turn streaming when the older stream closes last, and still reads its late frames', async () => {
+    type OnEvent = (event: ChatStreamEvent) => void;
+    const captured: { a?: OnEvent; b?: OnEvent } = {};
+    let resolveA: () => void = () => {};
+    let resolveB: () => void = () => {};
+    const pendingA = new Promise<void>((res) => {
+      resolveA = res;
+    });
+    const pendingB = new Promise<void>((res) => {
+      resolveB = res;
+    });
+
+    // Turn A places the order, ends its run, then stays open for the watch window.
+    streamMock
+      .mockImplementationOnce(({ onEvent }) => {
+        captured.a = onEvent;
+        onEvent({
+          event: 'run.start',
+          data: { run_id: 'rA', turn_id: 'tA', session_id: 's1', resumed: false, ts: 't' },
+        });
+        onEvent({
+          event: 'order.placed',
+          data: {
+            order_id: 'o1',
+            status: 'PLACED',
+            total_inr: 686,
+            currency: 'INR',
+            eta_minutes: 30,
+            estimated_delivery_at: '2026-12-22T10:35:00Z',
+            restaurant_name: 'Meghana Foods',
+            tracking_url: null,
+          },
+        });
+        onEvent({
+          event: 'run.end',
+          data: { run_id: 'rA', turn_id: 'tA', finish_reason: 'order_placed', usage: USAGE, tool_call_count: 1, latency_ms: 10 },
+        });
+        return pendingA;
+      })
+      // Turn B starts while A's response is still open.
+      .mockImplementationOnce(({ onEvent }) => {
+        captured.b = onEvent;
+        onEvent({
+          event: 'run.start',
+          data: { run_id: 'rB', turn_id: 'tB', session_id: 's1', resumed: false, ts: 't' },
+        });
+        return pendingB;
+      });
+
+    await renderApp();
+
+    let promiseA: Promise<void> | undefined;
+    await act(async () => {
+      promiseA = sendFn?.('place my order');
+      await Promise.resolve();
+    });
+    expect(text('streaming')).toBe('false');
+    expect(text('finish')).toBe('order_placed');
+
+    let promiseB: Promise<void> | undefined;
+    await act(async () => {
+      promiseB = sendFn?.('where is my order');
+      await Promise.resolve();
+    });
+    expect(text('streaming')).toBe('true');
+    expect(text('finish')).toBe('none');
+
+    // The older stream hits EOF last, while B is genuinely streaming. Its close
+    // must not clear B's streaming state or plant an early-close error.
+    await act(async () => {
+      resolveA();
+      await promiseA;
+    });
+    expect(text('streaming')).toBe('true');
+    expect(text('finish')).toBe('none');
+    expect(container.textContent).not.toContain('stopped early');
+
+    // The superseded stream is never aborted: its late order.status frame lands.
+    await act(async () => {
+      captured.a?.({
+        event: 'order.status',
+        data: { order_id: 'o1', status: 'OUT_FOR_DELIVERY', at: 't', eta_minutes_remaining: 12, is_terminal: false },
+      });
+    });
+    expect(text('live')).toBe('o1:OUT_FOR_DELIVERY');
+    expect(text('streaming')).toBe('true');
+
+    // B finishes normally and its own close is honored.
+    await act(async () => {
+      captured.b?.({
+        event: 'run.end',
+        data: { run_id: 'rB', turn_id: 'tB', finish_reason: 'answered', usage: USAGE, tool_call_count: 0, latency_ms: 5 },
+      });
+      resolveB();
+      await promiseB;
+    });
+    expect(text('streaming')).toBe('false');
+    expect(text('finish')).toBe('answered');
+    expect(container.textContent).not.toContain('stopped early');
   });
 });
