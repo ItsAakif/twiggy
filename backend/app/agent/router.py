@@ -123,6 +123,20 @@ YES_PHRASES = frozenset(
         "absolutely",
         "definitely",
         "please do",
+        # Romanized Hindi confirmations. Only phrases that are agreement on their own are
+        # here: a hesitation ("ha", "han"), a question ("haan?", which the matcher demotes
+        # by its punctuation) and anything carrying a change ("do kar do") stay edits,
+        # because a misread toward yes spends the confirmation.
+        "haan bhai",
+        "ji haan",
+        "bilkul",
+        "theek hai",
+        "thik hai",
+        "teek hai",
+        "kar do",
+        "kardo",
+        "place kar do",
+        "order kar do",
     }
 )
 NO_PHRASES = frozenset(
@@ -145,6 +159,32 @@ NO_PHRASES = frozenset(
         "abort",
         "skip it",
         "not this time",
+        # Romanized Hindi refusals. Declining is the safe direction: a misread no costs one
+        # turn and places nothing, while a misread yes spends the confirmation.
+        "nahi",
+        "nahin",
+        "nahi chahiye",
+        "rehne do",
+        "rehne de",
+        # A refusal that also says "let it be": declining is the safe direction, because a
+        # misread no costs one turn and places nothing, so these compounds are safe to add
+        # even though a compound carrying a change would never be.
+        "nahi rehne do",
+        "nahi rehne de",
+        "mat karo",
+    }
+)
+# Phrases that read as a change to the order rather than an answer to it. They are listed
+# only so the intent is documented and so a test can prove the three tables never overlap:
+# the matcher already sends every unknown phrase to edit, which is where a change belongs.
+EDIT_PHRASES = frozenset(
+    {
+        "do kar do",
+        "ek aur",
+        "ek aur add kar do",
+        "pehle wala",
+        "woh wala",
+        "voh wala",
     }
 )
 # Politeness is dropped from the end of a reply, longest entry first, so "yes thank you"
@@ -160,6 +200,9 @@ POLITE_SUFFIXES: tuple[tuple[str, ...], ...] = (
     ("madam",),
 )
 PUNCTUATION = ",.!?;:\"'`()[]{}"
+# A reply that ends in (or contains) a question mark is a question, not an answer. The
+# fullwidth form is included because a phone keyboard often produces it.
+QUESTION_MARKS = ("?", "？")
 
 
 class ChatTurnRequest(BaseModel):
@@ -258,14 +301,29 @@ def normalize_phrase(text: str) -> str:
     return " ".join(words)
 
 
+def asks_a_question(text: str) -> bool:
+    """Whether a reply carries a question mark, so it is a question and never an answer.
+
+    Why this exists: normalize_phrase strips punctuation, which made "haan?" and "haan" the
+    same string, so a customer checking something ("haan?" meaning "really?") would have
+    spent a confirmation. The punctuation is the only signal a scripted matcher has for
+    that, and the safe direction is edit: an edit re-previews and never places, so the
+    customer can answer again with a bare yes.
+    """
+    return any(mark in str(text or "") for mark in QUESTION_MARKS)
+
+
 def match_decision(text: str) -> dict[str, str]:
     """Map the customer's reply to yes, no or edit, deterministically.
 
     Why not a model: the decision spends an irreversible capability, so it must be the
     same every time and explainable in one sentence: only a bare yes confirms and only a
     bare no declines; every other sentence is an edit request. A hesitation such as "ha"
-    is deliberately not a yes, because a misread in that direction spends the confirmation.
+    is deliberately not a yes, because a misread in that direction spends the confirmation,
+    and anything phrased as a question falls to edit for the same reason.
     """
+    if asks_a_question(text):
+        return {"decision": "edit", "text": text}
     phrase = normalize_phrase(text or "")
     if phrase in YES_PHRASES:
         return {"decision": "yes", "text": text}
