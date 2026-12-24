@@ -23,6 +23,12 @@ Decisions worth defending:
 - Errors before the stream opens are normal HTTP statuses with the canonical envelope;
   errors after it opens are an error event followed by run.end, because a stream that has
   already sent run.start cannot take back its status code.
+- Order tracking (G3) is out of band and its placement is a rule, not an accident: a run's
+  own frames still start with run.start and end with run.end, the catch up status frames are
+  written between run.start and the run's first word (so a reconnecting client learns where
+  its orders stand before it reads new text), and live change frames are written after
+  run.end for as long as the configured watch window lasts. A status frame never appears in
+  the middle of a run's frames, and the watch stops for an order the moment it is terminal.
 """
 
 from __future__ import annotations
@@ -50,6 +56,7 @@ from app.agent.graph import (
     thread_config,
 )
 from app.agent.llm import LlmConfigurationError, model_finish_reason
+from app.agent.order_watch import OrderWatch
 from app.agent.state import FinishReason
 from app.agent.tools_binding import TurnCapture
 from app.agent.usage import shape_usage
@@ -421,6 +428,9 @@ class TurnStream:
         self.paused = False
         self.started = time.perf_counter()
         self.ping_seconds = max(0.001, float(getattr(settings, "chat_ping_seconds", 15.0) or 15.0))
+        # Live order tracking (brief G3). The watcher reads only this caller's orders and
+        # writes only order.status frames, so it cannot reach the transcript or the graph.
+        self.watch = OrderWatch(account=turn.account, settings=settings)
         self.task: asyncio.Task[Any] | None = None
 
     async def consume(self) -> AsyncIterator[str]:
@@ -453,6 +463,53 @@ class TurnStream:
             f"data: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
         )
 
+    # --- live order tracking (G3) -------------------------------------------------
+
+    async def _watch_catch_up(self) -> None:
+        """Tell a reconnecting client where its orders already stand.
+
+        Why a fresh read rather than stored history: the status is a function of the schedule
+        and the clock, so the only honest catch up is the one resolved now.
+        """
+        await self._watch_poll()
+
+    async def _watch_poll(self) -> None:
+        """Resolve every watched order and write a frame for each status that changed."""
+        try:
+            frames = await self.watch.poll()
+        except Exception as exc:  # noqa: BLE001 - tracking must never break the turn
+            # Why swallow: the answer the customer asked for has already been produced, and a
+            # failed status read is not an error in it. The turn log records it, the stream
+            # continues, and the next tick tries again.
+            logger.warning(
+                "chat.watch_failed",
+                extra={"error": type(exc).__name__, "session_id": self.turn.session_id},
+            )
+            return
+        for frame in frames:
+            self._emit("order.status", frame.payload())
+
+    async def _watch_window(self) -> None:
+        """Keep the stream open after run.end and push status changes until the window ends.
+
+        Why bounded: a stream that never closes holds a socket and a worker, so the window is
+        configured, and it also closes as soon as nothing is left in flight. Why a ping on a
+        quiet tick: the client and every proxy in between must see the connection is alive
+        even when no order moved.
+        """
+        if not self.watch.enabled:
+            return
+        deadline = time.monotonic() + self.watch.window_seconds
+        while self.watch.active:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            await asyncio.sleep(min(self.watch.tick_seconds, remaining))
+            before = self.seq
+            await self._watch_poll()
+            if self.seq == before:
+                self._push_raw(PING_COMMENT)
+
     # --- production ------------------------------------------------------------
 
     async def produce(self) -> None:
@@ -472,25 +529,42 @@ class TurnStream:
                     "ts": _iso_now(),
                 },
             )
-            await self._drive()
-            await self._finish()
-        except Exception as exc:  # noqa: BLE001 - every failure becomes an event
-            self.failed = True
-            logger.warning(
-                "chat.turn_failed",
-                extra={"error": type(exc).__name__, "session_id": self.turn.session_id},
-            )
-            self._emit("error", _error_payload(exc))
-            with contextlib.suppress(Exception):
+            # Why catch up here and not later: a client that reconnects must learn where its
+            # orders stand before any new text arrives, and reading the orders now keeps the
+            # read off the run's own database window, so a poll can never share a connection
+            # with a tool call the run is making.
+            await self._watch_catch_up()
+            try:
+                await self._drive()
                 await self._finish()
+            except Exception as exc:  # noqa: BLE001 - every failure becomes an event
+                self.failed = True
+                logger.warning(
+                    "chat.turn_failed",
+                    extra={"error": type(exc).__name__, "session_id": self.turn.session_id},
+                )
+                self._emit("error", _error_payload(exc))
+                with contextlib.suppress(Exception):
+                    await self._finish()
+            finally:
+                # Why always: the frames are the turn's answer whether the client stayed or
+                # not, and a retry with the same client_turn_id must get that answer instead
+                # of a second run that would append the message and mutate the cart again.
+                # Why before the watch window: the turn is complete and replayable here, so a
+                # retry is answered at once instead of waiting for tracking to finish.
+                self.registry.store(
+                    self.owner, self.turn.session_id, self.client_turn_id, self.frames
+                )
+            # Why after run.end: the frozen invariant is that a run's own frames start with
+            # run.start and end with run.end. Status frames are out of band, so they never
+            # sit between the run's frames and they never renumber them.
+            await self._watch_window()
         finally:
+            # Why guarded here and not in the inner block: whatever fails, the session must be
+            # released, or every later turn for it would answer 409 for the life of the
+            # process. Releasing twice is a no-op, so the inner paths stay free to release
+            # early when the turn is done.
             self.registry.end(self.turn.session_id)
-            # Why always: the frames are the turn's answer whether the client stayed or not,
-            # and a retry with the same client_turn_id must get that answer instead of a
-            # second run that would append the message and mutate the cart again.
-            self.registry.store(
-                self.owner, self.turn.session_id, self.client_turn_id, self.frames
-            )
             self.queue.put_nowait(None)
 
     async def _drive(self) -> None:

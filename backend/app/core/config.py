@@ -126,6 +126,20 @@ class Settings(BaseSettings):
     # How many finished turns per process are kept for client_turn_id replay.
     chat_turn_cache_size: int = 256
     chat_max_message_chars: int = 2000
+    # How long a chat stream stays open after its own run.end to push live order status
+    # changes (brief requirement G3). Zero disables the watch, and zero is the default on
+    # purpose: the committed frontend stores order.status in its reducer but no view renders
+    # it yet, so holding every stream open would cost a socket for nothing. Set
+    # CHAT_ORDER_WATCH_SECONDS (for example 45) once the frontend increment that renders it
+    # lands, and a stream opened while the caller has orders in flight keeps pushing their
+    # lifecycle until the window closes or every watched order is terminal.
+    chat_order_watch_seconds: float = 0.0
+    # How often the watch re-resolves the status of the caller's in-flight orders while the
+    # stream is open. Small enough that a customer sees a change within a minute, large
+    # enough that a watching stream costs a handful of short reads, never a busy loop.
+    chat_order_watch_tick_seconds: float = 5.0
+    # How many of the caller's most recent orders one stream watches at most.
+    chat_order_watch_max_orders: int = 3
 
     @field_validator("llm_thinking_budget", mode="before")
     @classmethod
