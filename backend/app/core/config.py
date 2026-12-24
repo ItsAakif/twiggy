@@ -71,6 +71,13 @@ class Settings(BaseSettings):
     eval_token_rate_limit: int = 30
     # Comma separated proxy addresses whose X-Forwarded-For header may be believed.
     trusted_proxy_ips: str = ""
+    # Name of a header that the hosting edge OVERWRITES with the real client address, for
+    # example "true-client-ip" on Render. Empty (the default) means no header is believed
+    # and the rate limiter keys on the socket peer, which is the fail-closed default: a
+    # header that is merely appended to would let any client pick its own bucket. The value
+    # is only read while the direct peer is a private address, so a container reached
+    # directly from the internet cannot use it at all.
+    client_ip_header: str = ""
 
     # --- Genie agent (phase 5) -------------------------------------------------
     # One provider switch for the whole agent: nothing else in the graph names a

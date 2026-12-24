@@ -7,6 +7,7 @@ order history, without anyone signing up.
 
 from __future__ import annotations
 
+import ipaddress
 import time
 import uuid
 from collections import deque
@@ -183,6 +184,38 @@ def forwarded_chain(request: Request) -> list[str]:
     return [part.strip() for part in header.split(",") if part.strip()]
 
 
+def parse_address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Parse a literal address, or None when the text is not one.
+
+    Why: a limiter key must come from something an address parser accepts, so a header
+    full of arbitrary text cannot mint an arbitrary number of buckets.
+    """
+    try:
+        return ipaddress.ip_address(value.strip())
+    except ValueError:
+        return None
+
+
+def edge_client_address(request: Request, peer: str, settings: Settings) -> str | None:
+    """Return the client address an edge-overwritten header names, when it may be believed.
+
+    Why the private-peer condition: the header is only trustworthy when the request arrived
+    from the hosting platform's own network, because a direct internet client cannot have a
+    private source address. That makes a container exposed without a proxy ignore the header
+    and fall back to the peer, which is the fail-closed direction. Why the setting is empty
+    by default: an appended-to header (X-Forwarded-For as most edges send it) is client
+    controlled, so believing a header has to be an explicit deployment decision.
+    """
+    header = settings.client_ip_header.strip()
+    if not header:
+        return None
+    peer_address_value = parse_address(peer)
+    if peer_address_value is None or not peer_address_value.is_private:
+        return None
+    claimed = parse_address(request.headers.get(header, ""))
+    return str(claimed) if claimed is not None else None
+
+
 def client_key(request: Request) -> str:
     """Identify the caller for rate limiting, believing forwarding headers only when trusted.
 
@@ -190,17 +223,26 @@ def client_key(request: Request) -> str:
     address, so honouring X-Forwarded-For unconditionally would let any client pick
     its own bucket by sending a random header. The chain is walked from the nearest
     hop outwards and the first address that is not a trusted proxy is the client.
+
+    Why the configured edge header comes next: the platform proxy is not at a published
+    address, so an explicit list cannot cover it, while its edge does overwrite one header
+    with the real client address. That header is believed only from a private peer, so a
+    spoofed X-Forwarded-For stays worthless and a request that never crossed the platform
+    edge is keyed on its own socket address.
     """
     peer = peer_address(request)
     settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
     trusted = settings.trusted_proxy_ip_set
-    if peer not in trusted:
-        return peer
-    chain = forwarded_chain(request)
-    for candidate in reversed(chain):
-        if candidate not in trusted:
-            return candidate
-    return chain[0] if chain else peer
+    if peer in trusted:
+        chain = forwarded_chain(request)
+        for candidate in reversed(chain):
+            if candidate not in trusted:
+                return candidate
+        return chain[0] if chain else peer
+    edge_address = edge_client_address(request, peer, settings)
+    if edge_address is not None:
+        return edge_address
+    return peer
 
 
 @router.post("/eval/token", response_model=EvalTokenResponse)

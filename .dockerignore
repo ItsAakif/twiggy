@@ -1,0 +1,46 @@
+# What must never enter the image, and what does not need to.
+#
+# The single most important line in this file is .env: backend/.env holds the owner's
+# provider key and the local JWT secret, and an image is a distributable artefact. Nothing
+# here is a build optimisation only; a leak here would be a credential leak.
+.env
+**/.env
+**/.env.*
+
+# Virtual environment. The image installs into the system environment from
+# backend/constraints.txt, so a Windows venv would only add hundreds of megabytes of
+# binaries the container cannot use.
+backend/.venv
+**/venv
+**/.venv
+
+# Python build and cache artefacts.
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+build
+dist
+
+# Test, eval and run output. The image serves the API; the suites run from a checkout.
+backend/tests
+backend/evals/runs
+backend/evals/RESULTS.md
+backend/evals/RESULTS_LAYER2.md
+
+# Frontend toolchain output. The SPA is deployed separately by its own host.
+frontend
+**/node_modules
+**/dist
+**/.vite
+
+# Version control, editor and OS noise.
+.git
+.gitignore
+.gitattributes
+**/.DS_Store
+**/Thumbs.db
+**/*.log
+verification

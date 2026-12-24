@@ -1,0 +1,153 @@
+# Render blueprint for the Twiggy Genie backend: one Docker web service and a managed
+# Postgres. Create the blueprint from the repository, fill in the prompted secrets, and the
+# public hostname serves the REST contract, the /mcp MCP server and the chat stream.
+#
+# Why Render and not Railway: the deployment exists so an evaluator can reach a live MCP
+# server from their own assistant without an account, a card or a CLI. Render's free web
+# service needs no card, deploys a Dockerfile unchanged, expresses the health check and the
+# secret variables in this file, and hands out a public https hostname. Railway's free
+# offering is a trial credit, so it stops serving when the credit runs out, which is exactly
+# the failure an evaluation cannot have.
+#
+# Two free tier facts decide the owner's timeline, and neither can be configured away:
+#   - a free web service spins down after 15 minutes without traffic and takes about a
+#     minute to answer the next request, so the first evaluator request is slow;
+#   - a free Postgres expires 30 days after creation (14 day grace, then the data is
+#     deleted). Either create it shortly before the evaluation window, or point
+#     DATABASE_URL at any other managed Postgres: the app needs only a
+#     postgresql+psycopg:// URL and does not care who hosts it.
+#
+# The image and its environment contract live in the repository Dockerfile; this file only
+# supplies values.
+#
+# Provisioning order on a fresh account, no value needed before the first deploy:
+#   1. Create the Blueprint from this repository. Render creates twiggy-db (Postgres 16,
+#      free, singapore) and twiggy-genie (Docker web service) in one pass.
+#   2. twiggy-genie's DATABASE_URL is resolved FROM twiggy-db below, so nothing has to be
+#      pasted before the database exists. Render hands out the internal connection string,
+#      which uses the plain postgresql:// scheme; backend/docker-entrypoint.sh rewrites
+#      exactly that prefix to postgresql+psycopg:// before Settings validates it (the app
+#      requires the psycopg 3 scheme on purpose, see the Dockerfile header).
+#   3. Paste the owner's provider key when Render prompts for GEMINI_API_KEY. Every other
+#      variable below has a value in this file, so no other prompt blocks the deploy.
+#   4. The service boots: it waits for the database to accept connections, applies
+#      migrations, re-applies the idempotent catalogue upsert, then passes /health before
+#      the proxy routes traffic to it. A failing step fails the deploy instead of serving
+#      a half seeded catalogue.
+#   5. After the first deploy, replace the empty CORS_ORIGINS value with the deployed SPA
+#      origin and redeploy. The REST contract, /mcp and the chat stream work from a CLI
+#      without it; only a browser client needs it.
+
+databases:
+  - name: twiggy-db
+    plan: free
+    # Must match the web service region, or every query pays a cross region round trip.
+    region: singapore
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: docker
+    plan: free
+    region: singapore
+    # The build context has to be the repository root: the image copies backend/ and
+    # dataset/ side by side so seed.py and DATASET_DIR=../dataset agree.
+    dockerContext: .
+    dockerfilePath: ./Dockerfile
+    # /health answers 200 only after a database round trip, so a half started deploy never
+    # receives traffic. Render polls it during deploy and keeps polling afterwards.
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      # --- process ---------------------------------------------------------------
+      - key: APP_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      # Render routes the proxy to PORT. API_PORT is what the agent's loopback MCP client
+      # dials, so the two must be the same number or the assistant cannot reach its tools.
+      - key: PORT
+        value: "10000"
+      - key: API_PORT
+        value: "10000"
+      - key: API_HOST
+        value: 0.0.0.0
+      # --- database --------------------------------------------------------------
+      # Resolved from the database this same blueprint creates, so a fresh account needs no
+      # value before the first deploy. Render renders the internal connection string, which
+      # is reachable only from services in the same region (hence region: singapore above).
+      # The scheme arrives as postgresql:// and the entrypoint rewrites it to
+      # postgresql+psycopg://; a URL pasted by hand must already use the psycopg scheme.
+      - fromDatabase:
+          name: twiggy-db
+          property: connectionString
+        key: DATABASE_URL
+      # Settings requires this field even in production; nothing but the test and eval
+      # runners reads it, and the deployed service never connects to it, so it is a static
+      # value rather than a second prompt. The eval runners point it at a separate database.
+      - key: TEST_DATABASE_URL
+        value: postgresql+psycopg://twiggy:twiggy@127.0.0.1:5432/twiggy_test
+      # --- secrets ---------------------------------------------------------------
+      # Provisioned by Render, so no human ever types or commits it. Production rejects the
+      # .env.example placeholder, and any value shorter than 32 characters fails startup.
+      - key: JWT_SECRET
+        generateValue: true
+      # The owner's own provider key. sync: false means the value is prompted in the
+      # dashboard and never stored in git.
+      - key: GEMINI_API_KEY
+        sync: false
+      # --- agent -----------------------------------------------------------------
+      - key: LLM_PROVIDER
+        value: gemini
+      # The id that answered a live tool call for this project on 2026-12-23. Confirm it
+      # and the per project limits in the provider console before a live eval run.
+      - key: LLM_MODEL
+        value: gemini-3.5-flash-lite
+      - key: LLM_TEMPERATURE
+        value: "0.0"
+      # 'mcp' makes the agent speak the real /mcp endpoint over loopback with a token minted
+      # for the same user, so the assistant and an external evaluator use one server.
+      - key: AGENT_TOOL_TRANSPORT
+        value: mcp
+      # Parked confirmations survive a restart or a redeploy.
+      - key: CHECKPOINTER
+        value: postgres
+      # --- browser access ---------------------------------------------------------
+      # Empty so no create-time prompt blocks the first deploy. The deployed SPA origin
+      # (for example https://twiggy-genie.onrender.com), comma separated, goes here after
+      # the first deploy and a redeploy; the code default is http://localhost:5173, which
+      # no deployed browser client sends. An empty list blocks a browser UI, not the API.
+      - key: CORS_ORIGINS
+        value: ""
+      # --- live order tracking (G3) ----------------------------------------------
+      # Push order status changes onto open chat streams for 45 seconds after each turn.
+      - key: CHAT_ORDER_WATCH_SECONDS
+        value: "45"
+      - key: CHAT_ORDER_WATCH_TICK_SECONDS
+        value: "5"
+      # --- bootstrap --------------------------------------------------------------
+      # The free plan has no pre deploy command and no shell, so the entrypoint applies
+      # migrations and seeds the catalogue itself. Both steps are idempotent: the seed is
+      # a pure upsert of the dataset rows, so re-running it on every boot keeps a changed
+      # price, allergen or description from surviving a deploy as stale safety data.
+      - key: RUN_MIGRATIONS
+        value: "true"
+      - key: SEED_CATALOGUE
+        value: "true"
+      # --- client address ---------------------------------------------------------
+      # Render's edge overwrites True-Client-IP with the real client address and only
+      # APPENDS to X-Forwarded-For, so the leftmost X-Forwarded-For entry is whatever the
+      # client sent. Keying the eval-token rate limit on that entry would let any client
+      # pick its own bucket, so the app reads this header instead, and only while its
+      # direct peer is a private (platform internal) address. X-Forwarded-For is not
+      # believed from an untrusted peer at all, and uvicorn is told to rewrite request.client
+      # only from loopback, never from an arbitrary forwarding address.
+      - key: CLIENT_IP_HEADER
+        value: true-client-ip
+      # Leave empty: the platform's proxy addresses are not published and can change, so
+      # there is no stable address to list. An empty list makes the app ignore
+      # X-Forwarded-For entirely and fall back to the peer address, which is the safe
+      # direction if the header above is ever absent.
+      - key: TRUSTED_PROXY_IPS
+        value: ""
