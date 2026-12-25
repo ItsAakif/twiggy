@@ -234,12 +234,17 @@ def build_graph(
         return updates
 
     async def router_node(state: GenieState, config: RunnableConfig) -> dict[str, Any]:
+        # The turn's captured context, not a fresh clock reading: the seeded search terms
+        # were derived from that same object, so a turn that crossed a bucket boundary still
+        # shows and searches one bucket.
+        router_turn = turn_of(config)
         messages = prompts.build_router_messages(
             profile=state.get("user_profile"),
             cart=state.get("cart"),
             order_history=state.get("order_history"),
             recent_turns=list(state.get("messages") or []),
             message=_current_text(state),
+            time_context=router_turn.time_context if router_turn else None,
         )
         started = time.perf_counter()
         reply = await gateway.structured_invoke(RouteDecision, messages)
@@ -298,6 +303,7 @@ def build_graph(
             last_added_dish_id=state.get("last_added_dish_id"),
             order_history=state.get("order_history"),
             cart_warnings=(state.get("cart") or {}).get("warnings") or [],
+            time_context=turn.time_context,
         )
         messages: list[BaseMessage] = [prompts.system_message(note), *state["messages"]]
         started = time.perf_counter()

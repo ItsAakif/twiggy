@@ -58,6 +58,8 @@ from app.agent.graph import (
 from app.agent.llm import LlmConfigurationError, model_finish_reason
 from app.agent.order_watch import OrderWatch
 from app.agent.state import FinishReason
+from app.agent import text, timeofday
+from app.agent.text import normalize_phrase
 from app.agent.tools_binding import TurnCapture
 from app.agent.usage import shape_usage
 from app.core.errors import AppError
@@ -187,19 +189,9 @@ EDIT_PHRASES = frozenset(
         "voh wala",
     }
 )
-# Politeness is dropped from the end of a reply, longest entry first, so "yes thank you"
-# reads as "yes" while a sentence with real content stays a sentence.
-POLITE_SUFFIXES: tuple[tuple[str, ...], ...] = (
-    ("thank", "you"),
-    ("thanks",),
-    ("please",),
-    ("bhai",),
-    ("bro",),
-    ("yaar",),
-    ("sir",),
-    ("madam",),
-)
-PUNCTUATION = ",.!?;:\"'`()[]{}"
+# The normalizer itself, and the politeness list it drops, live in app.agent.text: the
+# suggestion classifier reads the same message and must not disagree about what the words
+# are. Dropping a trailing politeness is why "yes thank you" reads as "yes".
 # A reply that ends in (or contains) a question mark is a question, not an answer. The
 # fullwidth form is included because a phone keyboard often produces it.
 QUESTION_MARKS = ("?", "？")
@@ -276,29 +268,6 @@ class TurnRegistry:
         """Forget everything; used by tests and by nothing else."""
         self._finished.clear()
         self._in_flight.clear()
-
-
-def normalize_phrase(text: str) -> str:
-    """Lowercase, strip punctuation, collapse spaces, then drop a trailing politeness.
-
-    Why the suffix removal is by phrase: a word by word pop can never match "thank you",
-    so the list holds tuples and the longest match wins. Apostrophes vanish so "don't"
-    reads as "dont", while other punctuation splits "yes, please" into two words.
-    """
-    cleaned = text.lower().replace("'", "").replace("\u2019", "")
-    for character in PUNCTUATION:
-        cleaned = cleaned.replace(character, " ")
-    words = cleaned.split()
-    changed = True
-    while changed and words:
-        changed = False
-        for suffix in POLITE_SUFFIXES:
-            size = len(suffix)
-            if len(words) > size and tuple(words[-size:]) == suffix:
-                del words[-size:]
-                changed = True
-                break
-    return " ".join(words)
 
 
 def asks_a_question(text: str) -> bool:
@@ -385,11 +354,25 @@ async def create_turn(
     except Exception:
         registry.end(session_id)
         raise
+    # One time context per turn, captured here and reused by both prompt builders and by the
+    # seeded search terms to find. Why once: a turn can run across a bucket boundary, and a
+    # prompt that says evening while the search seeds lunch would be a lie either way.
+    time_context = timeofday.time_of_day(account.city)
     turn = TurnCapture(
         account=account,
         session_id=session_id,
         turn_id=str(uuid.uuid4()),
         settings=settings,
+        # Why only on a new turn: a resume answers a parked confirmation, so its message is
+        # a yes, a no or an edit and never a request for a suggestion. Computing the terms
+        # from the message that starts a turn keeps the seed out of the confirmation path
+        # entirely, which is the one path that must stay untouched.
+        suggestion_terms=(
+            ()
+            if start["resumed"]
+            else timeofday.suggestion_terms_for(payload.message, time_context)
+        ),
+        time_context=time_context,
     )
     stream = TurnStream(
         graph=graph,

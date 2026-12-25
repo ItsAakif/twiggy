@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -36,6 +36,7 @@ from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.config import get_stream_writer
 from pydantic import BaseModel
 
+from app.agent import timeofday
 from app.agent.prompts import clip, fence
 from app.core.config import Settings
 from app.core.logging import get_logger
@@ -96,6 +97,16 @@ class TurnCapture:
     pending_confirmation: dict[str, Any] | None = None
     order_placed: dict[str, Any] | None = None
     rejections: list[dict[str, Any]] = field(default_factory=list)
+    # Search terms a vague suggestion turn may seed into a catalogue search, in bucket
+    # priority order. Empty means this turn is not a suggestion turn, or that it resumed a
+    # parked confirmation whose message was a yes or a no. Turn scoped on purpose: it lives
+    # here beside the account rather than in the checkpoint, so no stored thread changes
+    # shape and no migration is needed.
+    suggestion_terms: tuple[str, ...] = ()
+    # The local time and bucket captured once when the turn was created, so the two prompt
+    # contexts and the seeded terms all describe the same moment even if the turn runs across
+    # a bucket boundary. Turn scoped like the terms: no stored thread changes shape.
+    time_context: dict[str, Any] | None = None
     # How many rejections the graph has already merged into its state, so a loop does
     # not append the same refusal twice.
     merged_rejections: int = 0
@@ -176,16 +187,26 @@ def _wrap_inprocess(name: str, account: Account) -> BaseTool:
         turn = turn_of(config)
         call_id = _call_id()
         started = time.perf_counter()
-        _emit_start(turn, name, call_id, kwargs)
         blocked = _blocked_order(name, config)
         if blocked is not None:
+            _emit_start(turn, name, call_id, kwargs)
             return _emit(turn, name, call_id, kwargs, blocked, started=started)
-        try:
+
+        async def attempt(arguments: dict[str, Any]) -> dict[str, Any]:
             with bound_account(account):
-                result = await fn(None, **kwargs)
+                result = await fn(None, **arguments)
+            if isinstance(result, BaseModel):
+                return result.model_dump(mode="json")
+            return dict(result)
+
+        kwargs = await _seed_suggestion_query(
+            name=name, arguments=kwargs, turn=turn, call=attempt
+        )
+        _emit_start(turn, name, call_id, kwargs)
+        try:
+            payload = await attempt(kwargs)
         except Exception as exc:  # noqa: BLE001 - a tool failure must not kill the turn
             return _emit_failure(turn, name, call_id, kwargs, started, exc)
-        payload = result.model_dump(mode="json") if isinstance(result, BaseModel) else dict(result)
         return _emit(turn, name, call_id, kwargs, payload, started=started)
 
     return StructuredTool(
@@ -237,15 +258,22 @@ def _wrap_mcp(name: str, base: BaseTool) -> BaseTool:
         turn = turn_of(config)
         call_id = _call_id()
         started = time.perf_counter()
-        _emit_start(turn, name, call_id, kwargs)
         blocked = _blocked_order(name, config)
         if blocked is not None:
+            _emit_start(turn, name, call_id, kwargs)
             return _emit(turn, name, call_id, kwargs, blocked, started=started)
+
+        async def attempt(arguments: dict[str, Any]) -> dict[str, Any]:
+            return _payload_from_mcp(await base.ainvoke(arguments))
+
+        kwargs = await _seed_suggestion_query(
+            name=name, arguments=kwargs, turn=turn, call=attempt
+        )
+        _emit_start(turn, name, call_id, kwargs)
         try:
-            raw = await base.ainvoke(kwargs)
+            payload = await attempt(kwargs)
         except Exception as exc:  # noqa: BLE001 - a transport failure is a tool error
             return _emit_failure(turn, name, call_id, kwargs, started, exc)
-        payload = _payload_from_mcp(raw)
         return _emit(turn, name, call_id, kwargs, payload, started=started)
 
     return StructuredTool(
@@ -295,6 +323,77 @@ def _payload_from_text(text: str) -> dict[str, Any]:
         if isinstance(parsed, dict):
             return parsed
     return {"ok": True, "content": stripped}
+
+
+async def _seed_suggestion_query(
+    *,
+    name: str,
+    arguments: dict[str, Any],
+    turn: TurnCapture | None,
+    call: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Add a time-of-day search term when a vague suggestion turn searched with nothing.
+
+    Why this exists at all: the leaning used to live only in the prompt, and a live run
+    showed the model ignoring it and searching with an empty query, so the behaviour was
+    model dependent. Seeding the argument here makes it deterministic without touching the
+    model's choice to search, the route, the prompt or the tool schema.
+
+    Why the transport supplies ``call``: both bindings must behave identically, so the
+    decision and the fallback loop live in this one function and each transport only hands
+    over a way to run the tool. Nothing about safety changes: the seeded text is one search
+    filter applied alongside the diet, allergen, price, distance and opening predicates,
+    which keep running in the same statement, so a seeded search can only narrow what the
+    guardrails already allow and can never widen it.
+
+    Why a fallback loop with a cap: the catalogue matches one substring per call, so a bucket
+    term that this city's dish names do not use would otherwise answer the turn with an empty
+    menu. At most SUGGESTION_PROBE_LIMIT terms are probed, then the unseeded call is the last
+    resort, which bounds one suggestion search at four tool executions instead of one and
+    still leaves the answer at least as complete as it would have been without a seed.
+
+    Why a probe failure returns the original arguments and not the seeded ones: the wrapper
+    emits tool.start from whatever it is handed and only its own try block can emit the
+    matching error tool.end. Returning a seeded argument that never ran would report a call
+    that did not happen, so a failed probe restores the pre-change path, where the wrapper
+    starts with the original arguments and turns the failure into a paired error end.
+    """
+    terms = tuple(turn.suggestion_terms if turn else ())[: timeofday.SUGGESTION_PROBE_LIMIT]
+    if name != "search_restaurants" or not terms:
+        return arguments
+    if str(arguments.get("query") or "").strip():
+        # The model or the customer named something specific: that intent wins.
+        return arguments
+    original_query = arguments.get("query")
+    for term in terms:
+        seeded = {**arguments, "query": term}
+        try:
+            payload = await call(seeded)
+        except Exception:  # noqa: BLE001 - see the docstring: fail back to the model's call
+            logger.warning(
+                "chat.suggestion_seed_failed",
+                extra={"tool": name, "seeded_query": term, "bucket_terms": list(terms)},
+            )
+            return arguments
+        if payload.get("ok") is False:
+            # A typed rejection is an answer, not something a second search should mask.
+            return seeded
+        if payload.get("dishes") or payload.get("restaurants"):
+            logger.info(
+                "chat.suggestion_seeded",
+                extra={
+                    "tool": name,
+                    "original_query": original_query,
+                    "seeded_query": term,
+                    "bucket_terms": list(terms),
+                },
+            )
+            return seeded
+    logger.info(
+        "chat.suggestion_seed_exhausted",
+        extra={"tool": name, "original_query": original_query, "bucket_terms": list(terms)},
+    )
+    return arguments
 
 
 def _blocked_order(name: str, config: RunnableConfig | None) -> dict[str, Any] | None:

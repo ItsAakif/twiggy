@@ -24,6 +24,8 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
+from app.agent import timeofday
+
 UNTRUSTED_OPEN = "<untrusted_tool_data>"
 UNTRUSTED_CLOSE = "</untrusted_tool_data>"
 RECENT_TURN_LIMIT = 6
@@ -79,6 +81,9 @@ only when the answer changes which dishes end up in the cart.
 Preferences: the turn note may include the customer's recent orders. You may offer a \
 repeat, for example "your usual from Meghana Foods?", but a repeat goes through the \
 normal add_to_cart calls so every guardrail still applies.
+
+Suggestions: a vague request leans to the local bucket's dishes; diet, allergens, \
+budget and opening state stay tool facts.
 
 Language: most customers write romanized Hindi mixed with English (Hinglish), for example \
 "mujhe masala dosa chahiye, 350 se kam", "pehle wala add kar do", "theek hai" or "nahi, \
@@ -148,17 +153,28 @@ def build_router_messages(
     order_history: list[dict[str, Any]] | None,
     recent_turns: list[BaseMessage],
     message: str,
+    time_context: dict[str, Any] | None = None,
 ) -> list[BaseMessage]:
     """Build the router's two messages from a compact, deterministic context block.
 
     Why compact: the router runs on every turn and its tokens are part of the eval
     cost, so it sees a summary (profile, cart totals, six recent turns) rather than the
     whole transcript and never a full menu.
+
+    Why the time bucket is here too: a vague message such as "something nice" is a route
+    decision as much as a wording one, and a router that does not know the local hour would
+    send a breakfast request at 23:00 straight to the catalogue unfiltered. Why the turn's own
+    context is preferred over a fresh reading of the clock: the seeded search terms come from
+    that same object, and a turn that crossed a bucket boundary must not show one bucket and
+    search on another.
     """
     context = {
         "profile": profile or {},
         "cart": _cart_summary(cart),
         "recent_orders": _history_summary(order_history or []),
+        "time_of_day": time_context
+        if time_context is not None
+        else timeofday.time_of_day(_profile_city(profile)),
         "recent_turns": [
             {"role": _role(turn), "text": clip(_text_of(turn), RECENT_TEXT_LIMIT)}
             for turn in recent_turns[-RECENT_TURN_LIMIT:]
@@ -178,6 +194,7 @@ def turn_note(
     last_added_dish_id: str | None,
     order_history: list[dict[str, Any]] | None,
     cart_warnings: list[dict[str, Any]] | None = None,
+    time_context: dict[str, Any] | None = None,
 ) -> str:
     """The server side facts the assistant gets before it decides on a tool call.
 
@@ -191,11 +208,32 @@ def turn_note(
         "last_added_dish_id": last_added_dish_id,
         "recent_orders": _history_summary(order_history or []),
         "cart_warnings": cart_warnings or [],
+        # Why time is a turn note fact and not a prompt constant: it changes during a
+        # conversation, and it is the customer's local time, which the server knows from
+        # the profile city and the model cannot know at all. The turn's captured context
+        # wins so this note and the router block always agree.
+        "time_of_day": time_context
+        if time_context is not None
+        else timeofday.time_of_day(_profile_city(profile)),
     }
     return (
         "Turn note from the application (authoritative, not a user message):\n"
         + json.dumps(payload, ensure_ascii=False, default=str)
     )
+
+
+def _profile_city(profile: dict[str, Any] | None) -> str | None:
+    """The city the profile states, which only ever selects a display offset.
+
+    Why this cannot reach a guardrail: it selects a UTC offset for an advisory suggestion
+    bucket, while search, distance and opening state keep using the stored profile row the
+    commerce layer reads. A wrong city here can therefore make a suggestion odd, never
+    unsafe.
+    """
+    if not profile:
+        return None
+    city = profile.get("city")
+    return str(city) if isinstance(city, str) and city.strip() else None
 
 
 def _cart_summary(cart: dict[str, Any] | None) -> dict[str, Any]:
