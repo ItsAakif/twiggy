@@ -1,15 +1,32 @@
 // Profile view: the summary read from GET /api/auth/me plus an edit form for the
 // mutable M1 fields. The guardrails read the stored row on the next request, so
 // saving here changes what the agent and the server will enforce.
+//
+// Redesign: card-based summary and editor with diet and allergen chip groups.
+// The load effect, the save handler and the PATCH payload are unchanged from
+// the pre-redesign view; ProfileForm, DietChips and AllergenChips are
+// presentational only.
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { catalogApi } from '../api/endpoints';
 import { toApiError } from '../api/http';
-import { Button, CheckboxField, ErrorText, SelectField, TextField } from '../components/ui';
+import { FadeIn } from '../components/Motion';
+import { Badge, Card } from '../components/primitives';
+import { ProfileForm } from '../components/profile/ProfileForm';
 import { useAuth } from '../state/auth';
-import { ALLERGENS, DIETS, type CityView } from '../types';
+import type { CityView } from '../types';
 import { dietLabel } from '../utils/format';
 import { formatInr } from '../utils/money';
+
+function dietTone(diet: string): 'veg' | 'nonveg' | 'info' {
+  if (diet === 'nonveg') {
+    return 'nonveg';
+  }
+  if (diet === 'veg' || diet === 'jain') {
+    return 'veg';
+  }
+  return 'info';
+}
 
 export function ProfileView() {
   const { profile, saveProfile } = useAuth();
@@ -47,14 +64,6 @@ export function ProfileView() {
     return null;
   }
 
-  function toggleAllergen(value: string): void {
-    setAllergens((current) =>
-      current.includes(value)
-        ? current.filter((item) => item !== value)
-        : [...current, value],
-    );
-  }
-
   async function onSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
     setBusy(true);
@@ -81,109 +90,83 @@ export function ProfileView() {
   }
 
   return (
-    <section className="profile-view" aria-label="Your profile">
-      <h1 className="headline-md">Your profile</h1>
-
-      <div className="card">
-        <dl className="summary-list">
-          <dt>Email</dt>
-          <dd>{profile.email ?? 'Eval account'}</dd>
-          <dt>Display name</dt>
-          <dd>{profile.display_name ?? 'Not set'}</dd>
-          <dt>Diet</dt>
-          <dd>{dietLabel(profile.diet)}</dd>
-          <dt>Allergens to avoid</dt>
-          <dd>
-            {profile.allergens.length > 0
-              ? profile.allergens.map((item) => item.replace(/_/g, ' ')).join(', ')
-              : 'None set'}
-          </dd>
-          <dt>City</dt>
-          <dd>
-            {profile.city}
-            {profile.city_resolution !== 'exact' ? ` (${profile.city_resolution})` : ''}
-          </dd>
-          <dt>Default budget (INR)</dt>
-          <dd className="tnum">
-            {profile.default_budget_inr !== null
-              ? formatInr(profile.default_budget_inr)
-              : 'Not set'}
-          </dd>
-          <dt>Address</dt>
-          <dd>{profile.address_line ?? 'Not set'}</dd>
-        </dl>
-      </div>
-
-      <form className="card form-stack" onSubmit={(event) => void onSubmit(event)}>
-        <h2 className="headline-sm">Edit profile</h2>
-
-        <TextField
-          label="Display name"
-          value={displayName}
-          maxLength={120}
-          onChange={(event) => setDisplayName(event.target.value)}
-        />
-
-        <SelectField label="Diet" value={diet} onChange={(event) => setDiet(event.target.value)}>
-          {DIETS.map((value) => (
-            <option key={value} value={value}>
-              {dietLabel(value)}
-            </option>
-          ))}
-        </SelectField>
-
-        <fieldset className="field fieldset-reset">
-          <legend className="field-label">Allergens to avoid</legend>
-          <div className="chip-row">
-            {ALLERGENS.map((value) => (
-              <CheckboxField
-                key={value}
-                label={value.replace(/_/g, ' ')}
-                checked={allergens.includes(value)}
-                onChange={() => toggleAllergen(value)}
-              />
-            ))}
-          </div>
-        </fieldset>
-
-        <SelectField label="City" value={city} onChange={(event) => setCity(event.target.value)}>
-          {/* City is a NOT NULL profile column, so there is no "any city" option
-              here; the stored city is always one of the choices. */}
-          {city && !cities.some((item) => item.name === city) ? (
-            <option value={city}>{city}</option>
-          ) : null}
-          {cities.map((item) => (
-            <option key={item.name} value={item.name}>
-              {item.name}
-            </option>
-          ))}
-        </SelectField>
-
-        <TextField
-          label="Default budget in INR"
-          type="number"
-          min={1}
-          inputMode="numeric"
-          value={budget}
-          onChange={(event) => setBudget(event.target.value)}
-        />
-
-        <TextField
-          label="Delivery address"
-          value={addressLine}
-          maxLength={240}
-          onChange={(event) => setAddressLine(event.target.value)}
-        />
-
-        {error ? <ErrorText message={error} /> : null}
-        {saved ? <p className="hint">Profile saved. New searches and orders use it.</p> : null}
-
-        <div>
-          <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? 'Saving...' : 'Save profile'}
-          </Button>
+    <section aria-label="Your profile" className="mx-auto w-full max-w-3xl p-4">
+      <FadeIn>
+        <div className="flex flex-col gap-6">
+          <h1 className="text-2xl font-bold text-[var(--text)]">Your profile</h1>
+          <Card className="flex flex-col gap-4 p-6">
+            <h2 className="text-lg font-semibold text-[var(--text)]">Summary</h2>
+            <dl className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-[160px_1fr]">
+              <dt className="text-sm text-[var(--text-muted)]">Email</dt>
+              <dd className="text-sm text-[var(--text)]">
+                {profile.email ?? 'Eval account'}
+              </dd>
+              <dt className="text-sm text-[var(--text-muted)]">Display name</dt>
+              <dd className="text-sm text-[var(--text)]">
+                {profile.display_name ?? 'Not set'}
+              </dd>
+              <dt className="text-sm text-[var(--text-muted)]">Diet</dt>
+              <dd className="text-sm text-[var(--text)]">
+                <Badge tone={dietTone(profile.diet)}>
+                  {dietLabel(profile.diet)}
+                </Badge>
+              </dd>
+              <dt className="text-sm text-[var(--text-muted)]">
+                Allergens to avoid
+              </dt>
+              <dd className="flex flex-wrap gap-1 text-sm text-[var(--text)]">
+                {profile.allergens.length > 0 ? (
+                  profile.allergens.map((item) => (
+                    <Badge key={item} tone="warn">
+                      {item.replace(/_/g, ' ')}
+                    </Badge>
+                  ))
+                ) : (
+                  <span>None set</span>
+                )}
+              </dd>
+              <dt className="text-sm text-[var(--text-muted)]">City</dt>
+              <dd className="text-sm text-[var(--text)]">
+                {profile.city}
+                {profile.city_resolution !== 'exact'
+                  ? ` (${profile.city_resolution})`
+                  : ''}
+              </dd>
+              <dt className="text-sm text-[var(--text-muted)]">
+                Default budget (INR)
+              </dt>
+              <dd className="text-sm tabular-nums text-[var(--text)]">
+                {profile.default_budget_inr !== null
+                  ? formatInr(profile.default_budget_inr)
+                  : 'Not set'}
+              </dd>
+              <dt className="text-sm text-[var(--text-muted)]">Address</dt>
+              <dd className="text-sm text-[var(--text)]">
+                {profile.address_line ?? 'Not set'}
+              </dd>
+            </dl>
+          </Card>
+          <ProfileForm
+            displayName={displayName}
+            diet={diet}
+            allergens={allergens}
+            city={city}
+            cities={cities}
+            budget={budget}
+            addressLine={addressLine}
+            busy={busy}
+            error={error}
+            saved={saved}
+            onSubmit={(event) => void onSubmit(event)}
+            onDisplayNameChange={setDisplayName}
+            onDietChange={setDiet}
+            onAllergensChange={setAllergens}
+            onCityChange={setCity}
+            onBudgetChange={setBudget}
+            onAddressLineChange={setAddressLine}
+          />
         </div>
-      </form>
+      </FadeIn>
     </section>
   );
 }
