@@ -1,0 +1,8 @@
+@import "tailwindcss";
+
+/* Legacy styles stay during the migration: tokens.css and app.css keep their
+   imports in main.tsx and are restyled slice by slice. The utility classes in
+   this file are additive until then, so existing screens keep working.
+   Cascade note for slice authors: legacy app.css rules are unlayered and win
+   over Tailwind @layer utilities regardless of import order, so when a
+   utility seems ignored, remove the legacy class rather than fight it. */

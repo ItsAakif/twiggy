@@ -58,4 +58,17 @@
   /* Elevation, reserved for floating layers. */
   --shadow-1: 0 1px 2px rgba(40, 44, 63, 0.08);
   --shadow-2: 0 8px 24px rgba(40, 44, 63, 0.16);
+
+  /* Redesign tokens (foundation phase, light theme only). --brand and
+     --brand-strong carry literal hexes pinned by tokens.test.ts; the remaining
+     variables alias the legacy palette above so each value still has one source
+     of truth. --radius-card matches the rounded-2xl card language (16px). */
+  --brand: #FC8019;
+  --brand-strong: #B84E00;
+  --surface: var(--color-surface);
+  --surface-muted: var(--color-surface-subtle);
+  --text: var(--color-ink);
+  --text-muted: var(--color-muted);
+  --radius-card: var(--radius-xl);
+  --shadow-card: var(--shadow-2);
 }

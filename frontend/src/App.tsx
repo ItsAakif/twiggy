@@ -1,8 +1,10 @@
-// App shell: state-based views (no router), the 56px header, the persistent cart
-// panel on desktop, and the cart drawer or bottom sheet below the lg breakpoint.
+// App shell: state-based views (no router), the persistent cart panel on
+// desktop, and the cart drawer or bottom sheet below the lg breakpoint. The
+// header and navigation frame live in components/Shell.
 
 import { useState } from 'react';
 import { CartPanel } from './components/CartPanel';
+import { Shell, type View } from './components/Shell';
 import { Button } from './components/ui';
 import { AuthProvider, useAuth } from './state/auth';
 import { CartProvider, useCart } from './state/cart';
@@ -15,15 +17,6 @@ import { OrdersView } from './views/OrdersView';
 import { ProfileView } from './views/ProfileView';
 import { dietLabel } from './utils/format';
 import { formatInr } from './utils/money';
-
-type View = 'chat' | 'browse' | 'menu' | 'orders' | 'profile';
-
-const NAV_ITEMS: { view: View; label: string }[] = [
-  { view: 'chat', label: 'Chat' },
-  { view: 'browse', label: 'Browse' },
-  { view: 'orders', label: 'Orders' },
-  { view: 'profile', label: 'Profile' },
-];
 
 function CartBar({ onOpen }: { onOpen: () => void }) {
   const { cart } = useCart();
@@ -46,7 +39,7 @@ function CartBar({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-function Shell() {
+function AuthenticatedApp() {
   const { status, profile, logout } = useAuth();
   const { cart } = useCart();
   const [view, setView] = useState<View>('chat');
@@ -60,33 +53,13 @@ function Shell() {
   const itemCount = cart?.item_count ?? 0;
 
   return (
-    <div className="app-shell">
-      <header className="app-header">
-        <span className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            T
-          </span>
-          Twiggy Genie
-        </span>
-
-        <nav className="nav" aria-label="Main">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.view}
-              type="button"
-              className="nav-button"
-              aria-current={view === item.view ? 'page' : undefined}
-              onClick={() => setView(item.view)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-
-        <div className="header-context">
-          <span className="hint">
-            {profile.city}, {dietLabel(profile.diet)}
-          </span>
+    <Shell
+      city={profile.city}
+      activeView={view}
+      onNavigate={setView}
+      actions={
+        <>
+          <span className="hint">{dietLabel(profile.diet)}</span>
           <button
             type="button"
             className="btn btn-secondary btn-small cart-toggle"
@@ -98,9 +71,9 @@ function Shell() {
           <Button variant="secondary" className="btn-small" onClick={logout}>
             Log out
           </Button>
-        </div>
-      </header>
-
+        </>
+      }
+    >
       <div className="app-body">
         <main className="app-main">
           {view === 'chat' ? <ChatView onViewOrders={() => setView('orders')} /> : null}
@@ -130,7 +103,7 @@ function Shell() {
       </div>
 
       <CartBar onOpen={() => setCartOpen(true)} />
-    </div>
+    </Shell>
   );
 }
 
@@ -139,7 +112,7 @@ export default function App() {
     <AuthProvider>
       <CartProvider>
         <ChatProvider>
-          <Shell />
+          <AuthenticatedApp />
         </ChatProvider>
       </CartProvider>
     </AuthProvider>
