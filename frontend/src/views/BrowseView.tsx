@@ -1,26 +1,28 @@
-// Restaurant browse with working filters (city, cuisine, diet, veg only, max
-// price, min rating, ETA, text search, open only) and sorting. The server echoes
-// applied_filters, and those render as removable chips with a live result count.
+// Restaurant browse restyled on the redesign primitives. The city filter
+// defaults to the profile city and is sent explicitly; the city chip renders
+// only for an explicit user choice, never from the server echo alone. Chips
+// derive from user-set filter state, not from the applied-filters echo. The
+// search text is debounced with abort and latest-wins, so fast typing issues
+// one request with the final query.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { catalogApi } from '../api/endpoints';
 import { toApiError, type Query } from '../api/http';
-import { OpenStatus, RatingBadge } from '../components/markers';
-import { Button, Chip, ErrorText, SelectField, StateText, TextField } from '../components/ui';
-import type {
-  AppliedFilters,
-  CityView,
-  RestaurantHit,
-  RestaurantSearchResponse,
-  SortOrder,
-} from '../types';
-import { dietLabel, formatEta } from '../utils/format';
+import { Illustration } from '../components/Illustration';
+import { FilterSheet } from '../components/browse/FilterSheet';
+import { RestaurantGrid } from '../components/browse/RestaurantGrid';
+import { Button, Card, Chip, Input, Select } from '../components/primitives';
+import { useAuth } from '../state/auth';
+import type { CityView, RestaurantHit, SortOrder } from '../types';
+import { dietLabel } from '../utils/format';
 import { formatInr } from '../utils/money';
+import { raceWithSignal, useDebouncedSearch } from '../utils/useDebouncedSearch';
+import { useMediaQuery } from '../utils/useMediaQuery';
 
 const PAGE_SIZE = 20;
 
-// The eight dataset cuisines (verified in architecture-plan.md section 1). An
-// unknown cuisine answers with an empty page by design, so the list can grow.
+// The eight dataset cuisines. An unknown cuisine answers with an empty page by
+// design, so the list can grow.
 const CUISINES = [
   'Biryani',
   'Chinese',
@@ -40,7 +42,6 @@ interface Filters {
   maxPrice: string;
   minRating: string;
   etaMax: string;
-  q: string;
   openOnly: boolean;
   sort: SortOrder;
 }
@@ -53,12 +54,11 @@ const EMPTY_FILTERS: Filters = {
   maxPrice: '',
   minRating: '',
   etaMax: '',
-  q: '',
   openOnly: true,
   sort: 'relevance',
 };
 
-function buildQuery(filters: Filters, offset: number): Query {
+function buildQuery(filters: Filters, q: string, offset: number): Query {
   return {
     city: filters.city || undefined,
     cuisine: filters.cuisine || undefined,
@@ -67,7 +67,7 @@ function buildQuery(filters: Filters, offset: number): Query {
     max_price: filters.maxPrice ? Number(filters.maxPrice) : undefined,
     min_rating: filters.minRating ? Number(filters.minRating) : undefined,
     eta_max: filters.etaMax ? Number(filters.etaMax) : undefined,
-    q: filters.q || undefined,
+    q: q || undefined,
     // The server defaults open_only to true and veg to false, so only send the
     // non-default value.
     open_only: filters.openOnly ? undefined : false,
@@ -77,114 +77,50 @@ function buildQuery(filters: Filters, offset: number): Query {
   };
 }
 
-interface AppliedChip {
+interface ChipSpec {
   key: string;
   label: string;
   clear: () => void;
 }
 
-function appliedChips(
-  applied: AppliedFilters,
-  update: (patch: Partial<Filters>) => void,
-): AppliedChip[] {
-  const chips: AppliedChip[] = [];
-  if (applied.city) {
-    chips.push({
-      key: 'city',
-      label: `City: ${applied.city}`,
-      clear: () => update({ city: '' }),
-    });
-  }
-  if (applied.cuisine) {
-    chips.push({
-      key: 'cuisine',
-      label: `Cuisine: ${applied.cuisine}`,
-      clear: () => update({ cuisine: '' }),
-    });
-  }
-  if (applied.diet) {
-    chips.push({
-      key: 'diet',
-      label: `Diet: ${dietLabel(applied.diet)}`,
-      clear: () => update({ diet: '' }),
-    });
-  }
-  if (applied.veg) {
-    chips.push({
-      key: 'veg',
-      label: 'Veg only',
-      clear: () => update({ vegOnly: false }),
-    });
-  }
-  if (applied.max_price_inr !== null) {
-    chips.push({
-      key: 'max_price',
-      label: `Max price ${formatInr(applied.max_price_inr)}`,
-      clear: () => update({ maxPrice: '' }),
-    });
-  }
-  if (applied.min_rating !== null) {
-    chips.push({
-      key: 'min_rating',
-      label: `Rating ${applied.min_rating} and up`,
-      clear: () => update({ minRating: '' }),
-    });
-  }
-  if (applied.eta_max_minutes !== null) {
-    chips.push({
-      key: 'eta_max',
-      label: `ETA under ${applied.eta_max_minutes} min`,
-      clear: () => update({ etaMax: '' }),
-    });
-  }
-  if (applied.q) {
-    chips.push({
-      key: 'q',
-      label: `Search: ${applied.q}`,
-      clear: () => update({ q: '' }),
-    });
-  }
-  if (!applied.open_only) {
-    chips.push({
-      key: 'open_only',
-      label: 'Including closed',
-      clear: () => update({ openOnly: true }),
-    });
-  }
-  return chips;
-}
-
-export function BrowseView({ onOpenMenu }: { onOpenMenu: (restaurantId: string) => void }) {
-  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+export function BrowseView({
+  onOpenMenu,
+}: {
+  onOpenMenu: (restaurantId: string) => void;
+}) {
+  const { profile } = useAuth();
+  const profileCity = profile?.city ?? '';
+  const [filters, setFilters] = useState<Filters>(() => ({
+    ...EMPTY_FILTERS,
+    city: profileCity,
+  }));
+  // The profile city is a default, not a choice: the chip appears only after
+  // the user picks a city in the dropdown themselves.
+  const [cityExplicit, setCityExplicit] = useState(false);
+  const [query, setQuery] = useState('');
   const [cities, setCities] = useState<CityView[]>([]);
   const [items, setItems] = useState<RestaurantHit[]>([]);
   const [total, setTotal] = useState(0);
-  const [applied, setApplied] = useState<AppliedFilters | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  // Below the md breakpoint the filter grid collapses into a sheet.
+  const isMobile = useMediaQuery('(max-width: 767px)');
 
   const update = useCallback((patch: Partial<Filters>) => {
     setFilters((current) => ({ ...current, ...patch }));
   }, []);
 
-  const runSearch = useCallback(
-    async (current: Filters, offset: number, append: boolean) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const response: RestaurantSearchResponse = await catalogApi.restaurants(
-          buildQuery(current, offset),
-        );
-        setItems((existing) => (append ? [...existing, ...response.restaurants] : response.restaurants));
-        setTotal(response.total);
-        setApplied(response.applied_filters);
-      } catch (cause) {
-        setError(toApiError(cause).message);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [],
+  // Only the search text is debounced; every other filter change searches
+  // immediately. Each request aborts the previous one, and only the latest
+  // request may apply its response.
+  const { debounced, beginRequest, isStale } = useDebouncedSearch(query, 300);
+
+  const activeFilters = useMemo(
+    () => ({ filters, q: debounced, nonce }),
+    [filters, debounced, nonce],
   );
 
   useEffect(() => {
@@ -195,204 +131,394 @@ export function BrowseView({ onOpenMenu }: { onOpenMenu: (restaurantId: string) 
   }, []);
 
   useEffect(() => {
-    void runSearch(filters, 0, false);
-  }, [filters, runSearch]);
+    const { requestId, signal } = beginRequest();
+    setLoading(true);
+    // A page one search replaces the list, so any in-flight append is dead.
+    setLoadingMore(false);
+    setError(null);
+    raceWithSignal(
+      catalogApi.restaurants(buildQuery(activeFilters.filters, activeFilters.q, 0)),
+      signal,
+    )
+      .then((response) => {
+        if (isStale(requestId)) {
+          return;
+        }
+        setItems(response.restaurants);
+        setTotal(response.total);
+      })
+      .catch((cause: unknown) => {
+        if (signal.aborted || isStale(requestId)) {
+          return;
+        }
+        setError(toApiError(cause).message);
+      })
+      .finally(() => {
+        if (!signal.aborted && !isStale(requestId)) {
+          setLoading(false);
+        }
+      });
+  }, [activeFilters, beginRequest, isStale]);
 
-  const chips = applied ? appliedChips(applied, update) : [];
+  const loadMore = useCallback(() => {
+    if (loading || loadingMore || items.length === 0 || items.length >= total) {
+      return;
+    }
+    const { requestId, signal } = beginRequest();
+    setLoadingMore(true);
+    setError(null);
+    raceWithSignal(
+      catalogApi.restaurants(
+        buildQuery(activeFilters.filters, activeFilters.q, items.length),
+      ),
+      signal,
+    )
+      .then((response) => {
+        if (isStale(requestId)) {
+          return;
+        }
+        setItems((existing) => {
+          // Pages can overlap when the data shifts between requests; never
+          // render the same restaurant twice.
+          const seen = new Set(existing.map((hit) => hit.restaurant_id));
+          const fresh = response.restaurants.filter((hit) => !seen.has(hit.restaurant_id));
+          return [...existing, ...fresh];
+        });
+        setTotal(response.total);
+      })
+      .catch((cause: unknown) => {
+        if (signal.aborted || isStale(requestId)) {
+          return;
+        }
+        setError(toApiError(cause).message);
+      })
+      .finally(() => {
+        if (!signal.aborted && !isStale(requestId)) {
+          setLoadingMore(false);
+        }
+      });
+  }, [loading, loadingMore, items.length, total, activeFilters, beginRequest, isStale]);
+
+  // Infinite scroll: the sentinel loads the next page when it enters the
+  // viewport. The button below stays as the explicit fallback and the test
+  // hook, and no observer exists in environments without IntersectionObserver.
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const hasMore = items.length > 0 && items.length < total;
+
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node || !hasMore || loading || loadingMore) {
+      return;
+    }
+    if (typeof IntersectionObserver === 'undefined') {
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        loadMore();
+      }
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadingMore, loadMore]);
+
+  // Chips derive from user-set state only. The server echo never produces a
+  // chip, so the default centre cannot masquerade as a user choice.
+  const chips = useMemo<ChipSpec[]>(() => {
+    const list: ChipSpec[] = [];
+    if (cityExplicit && filters.city) {
+      list.push({
+        key: 'city',
+        label: `City: ${filters.city}`,
+        clear: () => {
+          update({ city: '' });
+          setCityExplicit(false);
+        },
+      });
+    }
+    if (filters.cuisine) {
+      list.push({
+        key: 'cuisine',
+        label: `Cuisine: ${filters.cuisine}`,
+        clear: () => update({ cuisine: '' }),
+      });
+    }
+    if (filters.diet) {
+      list.push({
+        key: 'diet',
+        label: `Diet: ${dietLabel(filters.diet)}`,
+        clear: () => update({ diet: '' }),
+      });
+    }
+    if (filters.vegOnly) {
+      list.push({
+        key: 'veg',
+        label: 'Veg only',
+        clear: () => update({ vegOnly: false }),
+      });
+    }
+    if (filters.maxPrice) {
+      list.push({
+        key: 'max_price',
+        label: `Max price ${formatInr(Number(filters.maxPrice))}`,
+        clear: () => update({ maxPrice: '' }),
+      });
+    }
+    if (filters.minRating) {
+      list.push({
+        key: 'min_rating',
+        label: `Rating ${filters.minRating} and up`,
+        clear: () => update({ minRating: '' }),
+      });
+    }
+    if (filters.etaMax) {
+      list.push({
+        key: 'eta_max',
+        label: `ETA under ${filters.etaMax} min`,
+        clear: () => update({ etaMax: '' }),
+      });
+    }
+    if (query) {
+      list.push({
+        key: 'q',
+        label: `Search: ${query}`,
+        clear: () => setQuery(''),
+      });
+    }
+    if (!filters.openOnly) {
+      list.push({
+        key: 'open_only',
+        label: 'Including closed',
+        clear: () => update({ openOnly: true }),
+      });
+    }
+    return list;
+  }, [filters, query, cityExplicit, update]);
+
+  const clearAll = () => {
+    setFilters(EMPTY_FILTERS);
+    setCityExplicit(false);
+    setQuery('');
+  };
+
+  const filterFields = (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <Select
+        label="City"
+        value={filters.city}
+        onChange={(event) => {
+          const next = event.target.value;
+          update({ city: next });
+          setCityExplicit(next !== '');
+        }}
+      >
+        <option value="">Any city</option>
+        {cities.map((item) => (
+          <option key={item.name} value={item.name}>
+            {item.name}
+          </option>
+        ))}
+      </Select>
+
+      <Select
+        label="Cuisine"
+        value={filters.cuisine}
+        onChange={(event) => update({ cuisine: event.target.value })}
+      >
+        <option value="">Any cuisine</option>
+        {CUISINES.map((value) => (
+          <option key={value} value={value}>
+            {value}
+          </option>
+        ))}
+      </Select>
+
+      <Select
+        label="Diet"
+        value={filters.diet}
+        onChange={(event) => update({ diet: event.target.value })}
+      >
+        <option value="">Any diet</option>
+        <option value="veg">Veg</option>
+        <option value="jain">Jain</option>
+        <option value="eggetarian">Eggetarian</option>
+        <option value="nonveg">Non-veg</option>
+      </Select>
+
+      <Select
+        label="Sort by"
+        value={filters.sort}
+        onChange={(event) => update({ sort: event.target.value as SortOrder })}
+      >
+        <option value="relevance">Relevance</option>
+        <option value="rating">Rating</option>
+        <option value="eta">ETA</option>
+        <option value="price">Price</option>
+      </Select>
+
+      <Input
+        label="Max price (INR)"
+        type="number"
+        min={1}
+        inputMode="numeric"
+        value={filters.maxPrice}
+        onChange={(event) => update({ maxPrice: event.target.value })}
+      />
+
+      <Input
+        label="Min rating"
+        type="number"
+        min={0}
+        max={5}
+        step={0.1}
+        inputMode="decimal"
+        value={filters.minRating}
+        onChange={(event) => update({ minRating: event.target.value })}
+      />
+
+      <Input
+        label="ETA under (min)"
+        type="number"
+        min={1}
+        inputMode="numeric"
+        value={filters.etaMax}
+        onChange={(event) => update({ etaMax: event.target.value })}
+      />
+
+      <div className="flex flex-col justify-end gap-2">
+        <label className="flex min-h-11 items-center gap-2 text-sm text-[var(--text)]">
+          <input
+            type="checkbox"
+            className="h-5 w-5 accent-[var(--brand-strong)]"
+            checked={filters.vegOnly}
+            onChange={(event) => update({ vegOnly: event.target.checked })}
+          />
+          <span>Veg only</span>
+        </label>
+        <label className="flex min-h-11 items-center gap-2 text-sm text-[var(--text)]">
+          <input
+            type="checkbox"
+            className="h-5 w-5 accent-[var(--brand-strong)]"
+            checked={filters.openOnly}
+            onChange={(event) => update({ openOnly: event.target.checked })}
+          />
+          <span>Open now only</span>
+        </label>
+      </div>
+    </div>
+  );
 
   return (
-    <section aria-label="Browse restaurants">
-      <h1 className="headline-md section-title">Browse restaurants</h1>
+    <section aria-label="Browse restaurants" className="flex flex-col gap-4">
+      <header className="flex flex-col gap-1">
+        <h1 className="text-2xl font-bold text-[var(--text)]">Browse restaurants</h1>
+        <p className="text-sm text-[var(--text-muted)]">
+          {filters.city
+            ? `Restaurants in ${filters.city}`
+            : 'Restaurants across all cities'}
+        </p>
+      </header>
 
-      <div className="card filters-card">
-        <div className="filter-grid">
-          <SelectField
-            label="City"
-            value={filters.city}
-            onChange={(event) => update({ city: event.target.value })}
+      <Input
+        label="Search dishes or restaurants"
+        type="search"
+        value={query}
+        placeholder="Try dosa, biryani, or a restaurant name"
+        onChange={(event) => setQuery(event.target.value)}
+      />
+
+      {isMobile ? (
+        <div className="flex items-center gap-2">
+          <Button
+            variant="secondary"
+            aria-expanded={sheetOpen}
+            onClick={() => setSheetOpen(true)}
           >
-            <option value="">Any city</option>
-            {cities.map((item) => (
-              <option key={item.name} value={item.name}>
-                {item.name}
-              </option>
-            ))}
-          </SelectField>
-
-          <SelectField
-            label="Cuisine"
-            value={filters.cuisine}
-            onChange={(event) => update({ cuisine: event.target.value })}
-          >
-            <option value="">Any cuisine</option>
-            {CUISINES.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </SelectField>
-
-          <SelectField
-            label="Diet"
-            value={filters.diet}
-            onChange={(event) => update({ diet: event.target.value })}
-          >
-            <option value="">Any diet</option>
-            <option value="veg">Veg</option>
-            <option value="jain">Jain</option>
-            <option value="eggetarian">Eggetarian</option>
-            <option value="nonveg">Non-veg</option>
-          </SelectField>
-
-          <SelectField
-            label="Sort by"
-            value={filters.sort}
-            onChange={(event) => update({ sort: event.target.value as SortOrder })}
-          >
-            <option value="relevance">Relevance</option>
-            <option value="rating">Rating</option>
-            <option value="eta">ETA</option>
-            <option value="price">Price</option>
-          </SelectField>
-
-          <TextField
-            label="Max price (INR)"
-            type="number"
-            min={1}
-            inputMode="numeric"
-            value={filters.maxPrice}
-            onChange={(event) => update({ maxPrice: event.target.value })}
-          />
-
-          <TextField
-            label="Min rating"
-            type="number"
-            min={0}
-            max={5}
-            step={0.1}
-            inputMode="decimal"
-            value={filters.minRating}
-            onChange={(event) => update({ minRating: event.target.value })}
-          />
-
-          <TextField
-            label="ETA under (min)"
-            type="number"
-            min={1}
-            inputMode="numeric"
-            value={filters.etaMax}
-            onChange={(event) => update({ etaMax: event.target.value })}
-          />
-
-          <TextField
-            label="Search dishes or restaurants"
-            type="search"
-            value={filters.q}
-            onChange={(event) => update({ q: event.target.value })}
-          />
+            Filters{chips.length > 0 ? ` (${chips.length})` : ''}
+          </Button>
         </div>
+      ) : (
+        <Card className="p-4">{filterFields}</Card>
+      )}
+      <FilterSheet open={isMobile && sheetOpen} onClose={() => setSheetOpen(false)}>
+        {filterFields}
+      </FilterSheet>
 
-        <div className="row">
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={filters.vegOnly}
-              onChange={(event) => update({ vegOnly: event.target.checked })}
-            />
-            <span>Veg only</span>
-          </label>
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={filters.openOnly}
-              onChange={(event) => update({ openOnly: event.target.checked })}
-            />
-            <span>Open now only</span>
-          </label>
-        </div>
-      </div>
-
-      <div className="results-meta">
-        <p className="body-sm muted" aria-live="polite">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-[var(--text-muted)]" aria-live="polite">
           {loading && items.length === 0
             ? 'Searching restaurants...'
             : `${total} ${total === 1 ? 'restaurant' : 'restaurants'} found`}
         </p>
         {chips.length > 0 ? (
-          <Button variant="secondary" className="btn-small" onClick={() => setFilters(EMPTY_FILTERS)}>
+          <Button variant="ghost" size="sm" onClick={clearAll}>
             Clear all filters
           </Button>
         ) : null}
       </div>
 
       {chips.length > 0 ? (
-        <div className="chip-row mb-base">
+        <div className="flex flex-wrap gap-2">
           {chips.map((chip) => (
-            <Chip key={chip.key} selected onClick={chip.clear}>
+            <Chip
+              key={chip.key}
+              selected
+              aria-label={`Remove filter ${chip.label}`}
+              onClick={chip.clear}
+            >
               {chip.label}
             </Chip>
           ))}
         </div>
       ) : null}
 
-      {error ? <ErrorText message={error} /> : null}
-
-      {!loading && !error && items.length === 0 ? (
-        <StateText>No restaurants match these filters. Clear a filter and retry.</StateText>
-      ) : null}
-
-      <div className="restaurant-list">
-        {items.map((restaurant) => (
-          <article
-            key={restaurant.restaurant_id}
-            className="card card-interactive restaurant-card"
-            onClick={() => onOpenMenu(restaurant.restaurant_id)}
-          >
-            <div className="restaurant-card-top">
-              <h2 className="title-md">{restaurant.name}</h2>
-              <RatingBadge rating={restaurant.rating} />
-            </div>
-            <p className="body-sm muted">
-              {restaurant.cuisine}, {restaurant.city}
-            </p>
-            <div className="restaurant-card-meta">
-              <span className="eta tnum">{formatEta(restaurant.eta_minutes)}</span>
-              <span className="body-sm muted tnum">{restaurant.distance_km.toFixed(1)} km</span>
-              {restaurant.min_price_inr !== null && restaurant.max_price_inr !== null ? (
-                <span className="price tnum">
-                  {formatInr(restaurant.min_price_inr)} to {formatInr(restaurant.max_price_inr)}
-                </span>
-              ) : null}
-              <OpenStatus orderable={restaurant.orderable} />
-            </div>
-            <p className="hint">
-              {restaurant.dishes_matched}{' '}
-              {restaurant.dishes_matched === 1 ? 'dish matches' : 'dishes match'} these filters
-            </p>
-            <div>
-              <Button
-                variant="secondary"
-                className="btn-small"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onOpenMenu(restaurant.restaurant_id);
-                }}
-              >
-                View menu
-              </Button>
-            </div>
-          </article>
-        ))}
-      </div>
-
-      {items.length > 0 && items.length < total ? (
-        <div className="row mt-base">
+      {error ? (
+        <div
+          className={[
+            'flex flex-col items-center gap-3 p-6 text-center',
+            'rounded-[var(--radius-card)] border border-[var(--color-border)]',
+            'bg-[var(--surface)]',
+          ].join(' ')}
+        >
+          <Illustration
+            name="error"
+            className="h-32 w-auto"
+            title="Something went wrong"
+          />
+          <p role="alert" className="text-sm text-[var(--color-nonveg)]">
+            {error}
+          </p>
           <Button
             variant="secondary"
-            disabled={loading}
-            onClick={() => void runSearch(filters, items.length, true)}
+            size="sm"
+            onClick={() => setNonce((current) => current + 1)}
           >
-            {loading ? 'Loading...' : `Load more restaurants (${items.length} of ${total})`}
+            Retry
+          </Button>
+        </div>
+      ) : null}
+
+      {!loading && !error && items.length === 0 ? (
+        <div className="flex flex-col items-center gap-3 py-6 text-center">
+          <Illustration
+            name="no-results"
+            className="h-40 w-auto"
+            title="No matching restaurants"
+          />
+          <p className="text-sm text-[var(--text-muted)]">
+            No restaurants match these filters. Clear a filter and retry.
+          </p>
+        </div>
+      ) : null}
+
+      <RestaurantGrid hits={items} loading={loading} onOpen={onOpenMenu} />
+
+      {hasMore ? (
+        <div ref={sentinelRef} className="flex justify-center py-2">
+          <Button variant="secondary" disabled={loadingMore} onClick={loadMore}>
+            {loadingMore
+              ? 'Loading more...'
+              : `Load more restaurants (${items.length} of ${total})`}
           </Button>
         </div>
       ) : null}

@@ -1,20 +1,24 @@
-// Persistent cart panel: quantity editing, line removal, the full itemized bill,
-// and the REST checkout (preview mints a confirmation, place consumes it). Any
-// cart edit clears the preview because the server binds the confirmation to the
-// cart hash. Above the confirmation threshold the place button stays behind a
-// distinct second confirmation state, mirroring the chat flow.
+// Persistent cart panel restyled on the redesign primitives: a sticky column
+// on desktop, a bottom sheet on mobile (a right drawer on tablet), line items
+// with quantity steppers, the itemized bill through the shared BillRows, and
+// the REST checkout (preview mints a confirmation, place consumes it). Any
+// cart edit clears the preview because the server binds the confirmation to
+// the cart hash. Above the confirmation threshold the place button stays
+// behind a distinct second confirmation state, mirroring the chat flow.
 
 import { useEffect, useState } from 'react';
 import { ordersApi } from '../api/endpoints';
 import { toApiError } from '../api/http';
 import { useCart } from '../state/cart';
 import type { ConfirmationView, OrderView } from '../types';
-import { formatClock, warningText } from '../utils/format';
+import { formatClock, vegTypeLabel, warningText } from '../utils/format';
 import { billRows, formatInr } from '../utils/money';
 import { useMediaQuery } from '../utils/useMediaQuery';
 import { BillRows } from './BillRows';
-import { DietMarker } from './markers';
-import { Button, ErrorText, StateText } from './ui';
+import { Illustration } from './Illustration';
+import { QuantityStepper } from './menu/QuantityStepper';
+import { Badge, Button, Card } from './primitives';
+import { cn } from './primitives/utils';
 
 export function CartPanel({
   open,
@@ -32,8 +36,8 @@ export function CartPanel({
   const [placedOrder, setPlacedOrder] = useState<OrderView | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyLine, setBusyLine] = useState<string | null>(null);
-  // Below lg the panel is an off-screen drawer or sheet while closed; inert keeps
-  // its controls out of the tab order. On desktop it is always live.
+  // Below lg the panel is an off-screen drawer or sheet while closed; inert
+  // keeps its controls out of the tab order. On desktop it is always live.
   const belowLg = useMediaQuery('(max-width: 1023px)');
   const panelHidden = belowLg && !open;
 
@@ -44,6 +48,20 @@ export function CartPanel({
     setPreview(null);
     setAcknowledged(false);
   }, [cartVersion]);
+
+  // Escape closes the sheet below lg, matching the hand-rolled filter sheet.
+  useEffect(() => {
+    if (!open || !belowLg) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, belowLg, onClose]);
 
   async function onReview(): Promise<void> {
     setActionError(null);
@@ -91,119 +109,165 @@ export function CartPanel({
 
   return (
     <aside
-      className={`cart-panel ${open ? 'cart-open' : ''}`.trim()}
+      className={cn(
+        [
+          'fixed bottom-0 left-0 right-0 z-20 flex max-h-[75vh] flex-col gap-3',
+          'overflow-y-auto rounded-t-[var(--radius-xl)] p-4 pb-20',
+          'border-t border-[var(--color-border-control)] bg-[var(--surface)]',
+          'shadow-[var(--shadow-2)] transition-transform duration-200 ease-out',
+        ].join(' '),
+        [
+          'md:bottom-0 md:left-auto md:right-0 md:top-14 md:w-[min(380px,92vw)]',
+          'md:max-h-none md:rounded-t-none md:border-l md:border-t-0 md:pb-4',
+        ].join(' '),
+        [
+          'lg:sticky lg:top-14 lg:max-h-[calc(100vh-3.5rem)] lg:w-auto',
+          'lg:translate-x-0 lg:translate-y-0 lg:rounded-none lg:border-l',
+          'lg:border-[var(--color-border)] lg:pb-4 lg:shadow-none',
+        ].join(' '),
+        open
+          ? 'translate-y-0 md:translate-x-0'
+          : 'translate-y-full md:translate-y-0 md:translate-x-full',
+      )}
       aria-label="Cart"
       aria-hidden={panelHidden}
       inert={panelHidden}
     >
-      <div className="row space-between">
-        <h2 className="headline-sm">Your cart</h2>
-        <button type="button" className="btn btn-secondary btn-small cart-close" onClick={onClose}>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold text-[var(--text)]">Your cart</h2>
+        <Button variant="ghost" size="sm" className="lg:hidden" onClick={onClose}>
           Close cart
-        </button>
+        </Button>
       </div>
 
-      {loading && !cart ? <StateText>Loading cart...</StateText> : null}
+      {loading && !cart ? (
+        <p className="text-sm text-[var(--text-muted)]">Loading cart...</p>
+      ) : null}
 
       {error ? (
-        <div className="stack">
-          <ErrorText message={error.message} />
+        <div className="flex flex-col gap-2">
+          <p role="alert" className="text-sm text-[var(--color-nonveg)]">
+            {error.message}
+          </p>
           <div>
-            <Button variant="secondary" onClick={() => void refresh()}>
+            <Button variant="secondary" size="sm" onClick={() => void refresh()}>
               Retry loading cart
             </Button>
           </div>
         </div>
       ) : null}
 
-      {actionError ? <ErrorText message={actionError} /> : null}
+      {actionError ? (
+        <p role="alert" className="text-sm text-[var(--color-nonveg)]">
+          {actionError}
+        </p>
+      ) : null}
 
       {placedOrder ? (
-        <section className="order-placed-card" aria-label="Order placed">
-          <h3 className="headline-sm">Order placed</h3>
-          <p className="body-sm muted">
-            Order {placedOrder.order_id.slice(0, 8)} at {placedOrder.restaurant_name ?? 'the restaurant'},{' '}
+        <Card className="flex flex-col gap-2 p-4" aria-label="Order placed">
+          <Illustration
+            name="success"
+            className="h-24 w-auto self-center"
+            title="Order placed illustration"
+          />
+          <h3 className="text-base font-semibold text-[var(--text)]">Order placed</h3>
+          <p className="text-sm text-[var(--text-muted)]">
+            Order {placedOrder.order_id.slice(0, 8)} at{' '}
+            {placedOrder.restaurant_name ?? 'the restaurant'},{' '}
             {formatInr(placedOrder.total_inr)}.
           </p>
-          <p className="hint">All amounts in {placedOrder.currency}.</p>
-          <div className="button-row">
-            <Button variant="secondary" onClick={onViewOrders}>
+          <p className="text-xs text-[var(--text-muted)]">
+            All amounts in {placedOrder.currency}.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="sm" onClick={onViewOrders}>
               View orders
             </Button>
-            <Button variant="secondary" onClick={() => setPlacedOrder(null)}>
+            <Button variant="ghost" size="sm" onClick={() => setPlacedOrder(null)}>
               Dismiss
             </Button>
           </div>
-        </section>
+        </Card>
       ) : null}
 
       {cart && !isEmpty ? (
         <>
-          <p className="body-sm muted">
+          <p className="text-sm text-[var(--text-muted)]">
             {cart.restaurant_name ?? 'Restaurant'}
             {cart.item_count === 1 ? ', 1 item' : `, ${cart.item_count} items`}
           </p>
 
-          <ul className="trace-list">
+          <ul className="flex flex-col">
             {cart.items.map((line) => (
-              <li key={line.dish_id} className="cart-line">
-                <div className="cart-line-info">
-                  <span className="dish-name-row">
-                    <DietMarker vegType={line.veg_type} />
-                    <span className="title-md">{line.name}</span>
+              <li
+                key={line.dish_id}
+                className={[
+                  'flex flex-wrap items-center justify-between gap-2 py-2',
+                  'border-b border-[var(--color-border)]',
+                ].join(' ')}
+              >
+                <div className="flex min-w-0 flex-col gap-1">
+                  <span className="flex items-center gap-2">
+                    <Badge
+                      tone={
+                        line.veg_type === 'nonveg'
+                          ? 'nonveg'
+                          : line.veg_type === 'egg'
+                            ? 'warn'
+                            : 'veg'
+                      }
+                    >
+                      {vegTypeLabel(line.veg_type)}
+                    </Badge>
+                    <span className="truncate text-sm font-medium text-[var(--text)]">
+                      {line.name}
+                    </span>
                   </span>
-                  <span className="hint tnum">
-                    {formatInr(line.unit_price_inr)} each, {formatInr(line.line_total_inr)} total
+                  <span className="text-xs tabular-nums text-[var(--text-muted)]">
+                    {formatInr(line.unit_price_inr)} each, {formatInr(line.line_total_inr)}{' '}
+                    total
                   </span>
                 </div>
-                <div className="quantity-stepper">
-                  <button
-                    type="button"
-                    className="stepper-button"
-                    aria-label={`Decrease quantity of ${line.name}`}
-                    disabled={busyLine === line.dish_id}
-                    onClick={() =>
-                      void onLineAction(line.dish_id, () =>
-                        line.quantity <= 1
-                          ? removeItem(line.dish_id)
-                          : setQuantity(line.dish_id, line.quantity - 1),
-                      )
-                    }
-                  >
-                    -
-                  </button>
-                  <span className="quantity-value tnum" aria-label={`Quantity ${line.quantity}`}>
-                    {line.quantity}
-                  </span>
-                  <button
-                    type="button"
-                    className="stepper-button"
-                    aria-label={`Increase quantity of ${line.name}`}
-                    disabled={busyLine === line.dish_id}
-                    onClick={() =>
-                      void onLineAction(line.dish_id, () =>
-                        setQuantity(line.dish_id, line.quantity + 1),
-                      )
-                    }
-                  >
-                    +
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-small"
+                <div
+                  className="flex items-center gap-2"
+                  role="group"
+                  aria-label={`Quantity of ${line.name}`}
+                >
+                  <fieldset disabled={busyLine === line.dish_id} className="contents">
+                    <QuantityStepper
+                      value={line.quantity}
+                      min={0}
+                      onChange={(next) => {
+                        if (busyLine !== null) {
+                          return;
+                        }
+                        void onLineAction(line.dish_id, () =>
+                          next <= 0
+                            ? removeItem(line.dish_id)
+                            : setQuantity(line.dish_id, next),
+                        );
+                      }}
+                    />
+                  </fieldset>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-[var(--color-nonveg)]"
                     aria-label={`Remove ${line.name} from cart`}
                     disabled={busyLine === line.dish_id}
-                    onClick={() => void onLineAction(line.dish_id, () => removeItem(line.dish_id))}
+                    onClick={() =>
+                      void onLineAction(line.dish_id, () => removeItem(line.dish_id))
+                    }
                   >
                     Remove
-                  </button>
+                  </Button>
                 </div>
               </li>
             ))}
           </ul>
 
           {cart.warnings.map((warning, index) => (
-            <p key={index} className="warning-text">
+            <p key={index} className="text-sm text-[var(--color-allergen)]">
               {warningText(warning)}
             </p>
           ))}
@@ -211,44 +275,63 @@ export function CartPanel({
           <BillRows rows={billRows(cart)} currency={cart.currency} />
 
           {preview ? (
-            <section className="confirm-card" aria-label="Order preview">
-              <h3 className="headline-sm">Order preview</h3>
+            <Card className="flex flex-col gap-3 p-4" aria-label="Order preview">
+              <h3 className="text-base font-semibold text-[var(--text)]">Order preview</h3>
               <BillRows rows={billRows(preview)} currency={preview.currency} />
-              <p className="hint">
+              <p className="text-xs text-[var(--text-muted)]">
                 Confirm by {formatClock(preview.expires_at)}. Editing the cart starts a new
                 preview.
               </p>
               {preview.warnings.map((warning, index) => (
-                <p key={index} className="warning-text">
+                <p key={index} className="text-sm text-[var(--color-allergen)]">
                   {warningText(warning)}
                 </p>
               ))}
               {needsSecondAck ? (
-                <div className="confirm-warning">
-                  <p className="body-md">
+                <div
+                  className={[
+                    'flex flex-col gap-2 rounded-[var(--radius-md)] p-3',
+                    'bg-[var(--color-surface-brand-tint)]',
+                  ].join(' ')}
+                >
+                  <p className="text-sm text-[var(--text)]">
                     This order is {formatInr(preview.total_inr)}, above the{' '}
-                    {formatInr(preview.budget_threshold_inr)} confirmation limit. Confirm the
-                    amount again before placing it.
+                    {formatInr(preview.budget_threshold_inr)} confirmation limit. Confirm
+                    the amount again before placing it.
                   </p>
                   <div>
-                    <Button variant="secondary" onClick={() => setAcknowledged(true)}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setAcknowledged(true)}
+                    >
                       Confirm amount, {formatInr(preview.total_inr)}
                     </Button>
                   </div>
                 </div>
               ) : (
-                <div className="button-row">
-                  <Button variant="primary" disabled={placing} onClick={() => void onPlace()}>
-                    {placing ? 'Placing order...' : `Place order, ${formatInr(preview.total_inr)}`}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="primary"
+                    disabled={placing}
+                    onClick={() => void onPlace()}
+                  >
+                    {placing
+                      ? 'Placing order...'
+                      : `Place order, ${formatInr(preview.total_inr)}`}
                   </Button>
-                  <Button variant="secondary" disabled={placing} onClick={() => setPreview(null)}>
+                  <Button
+                    variant="secondary"
+                    disabled={placing}
+                    onClick={() => setPreview(null)}
+                  >
                     Back to cart
                   </Button>
                 </div>
               )}
-            </section>
+            </Card>
           ) : (
-            <div className="button-row">
+            <div className="flex flex-wrap gap-2">
               <Button variant="primary" onClick={() => void onReview()}>
                 Review order
               </Button>
@@ -262,9 +345,18 @@ export function CartPanel({
             </div>
           )}
         </>
-      ) : (
-        <StateText>Your cart is empty. Ask Genie for something, or browse restaurants.</StateText>
-      )}
+      ) : cart && !loading && !error ? (
+        <div className="flex flex-col items-center gap-3 py-6 text-center">
+          <Illustration
+            name="empty-cart"
+            className="h-36 w-auto"
+            title="Empty cart illustration"
+          />
+          <p className="text-sm text-[var(--text-muted)]">
+            Your cart is empty. Ask Genie for something, or browse restaurants.
+          </p>
+        </div>
+      ) : null}
     </aside>
   );
 }
