@@ -321,3 +321,56 @@ describe('chatReducer order.status (live tracking)', () => {
     expect(newFrame.orderStatus).toMatchObject({ order_id: 'o2', status: 'ACCEPTED' });
   });
 });
+
+describe('chatReducer suggestion chips', () => {
+  function messageEnd(messageId: string, content: string): ChatStreamEvent {
+    return {
+      event: 'message.end',
+      data: { message_id: messageId, content, finish_reason: 'stop' },
+    };
+  }
+
+  function messageDelta(messageId: string, seq: number, delta: string): ChatStreamEvent {
+    return { event: 'message.delta', data: { message_id: messageId, seq, delta } };
+  }
+
+  it('derives suggestions from the final message.end text only', () => {
+    const streaming = reduceAll([
+      runStart(),
+      messageDelta('m1', 1, 'Pick one: poha, '),
+      messageDelta('m1', 2, 'idli or upma?'),
+    ]);
+    // Streaming deltas never set suggestions, so partial text cannot flicker
+    // chips into view while the reply is still being written.
+    expect(streaming.suggestions).toEqual([]);
+    const ended = chatReducer(streaming, {
+      type: 'stream-event',
+      event: messageEnd('m1', 'Pick one: poha, idli or upma?'),
+    });
+    expect(ended.suggestions).toEqual(['poha', 'idli', 'upma']);
+  });
+
+  it('clears suggestions when the next final text is not a choice question', () => {
+    const state = reduceAll([runStart(), messageEnd('m1', 'Kya loge, poha ya idli?')]);
+    expect(state.suggestions).toEqual(['poha', 'idli']);
+    const next = chatReducer(state, {
+      type: 'stream-event',
+      event: messageEnd('m2', 'Your order is on the way.'),
+    });
+    expect(next.suggestions).toEqual([]);
+  });
+
+  it('clears suggestions on any user send', () => {
+    const state = reduceAll([runStart(), messageEnd('m1', 'Kya loge, poha ya idli?')]);
+    expect(state.suggestions).toEqual(['poha', 'idli']);
+    const sent = chatReducer(state, { type: 'user-message', id: 'u1', content: 'poha' });
+    expect(sent.suggestions).toEqual([]);
+  });
+
+  it('starts empty and resets to empty', () => {
+    expect(initialChatState.suggestions).toEqual([]);
+    const state = reduceAll([runStart(), messageEnd('m1', 'poha or idli?')]);
+    expect(state.suggestions).toEqual(['poha', 'idli']);
+    expect(chatReducer(state, { type: 'reset' }).suggestions).toEqual([]);
+  });
+});

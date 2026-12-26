@@ -1,163 +1,18 @@
-// Orders view: the user's orders with the computed status, the lifecycle stepper,
-// and a two-step cancel action while the server says the order is cancellable.
-// Statuses refresh on demand because the simulator computes status from elapsed
-// time on read, so a refresh is the honest way to see progress.
+// Orders view, restyled on the redesign primitives: order cards with the
+// derived tracking timeline, skeleton loaders, an illustrated empty state and
+// the same on-demand refresh. Statuses refresh on demand because the simulator
+// computes status from elapsed time on read, so a refresh is the honest way to
+// see progress. Legacy order classes are dropped: unlayered app.css rules
+// would beat the Tailwind utilities.
 
 import { useCallback, useEffect, useState } from 'react';
 import { ordersApi } from '../api/endpoints';
 import { toApiError } from '../api/http';
-import { Button, ErrorText, StateText } from '../components/ui';
-import type { OrderStatus, OrderView } from '../types';
-import { formatDayTime, formatEta, shortId, statusLabel } from '../utils/format';
-import { formatInr } from '../utils/money';
-
-const STEPS: { status: OrderStatus; label: string; at: keyof OrderView['schedule'] }[] = [
-  { status: 'PLACED', label: 'Placed', at: 'placed_at' },
-  { status: 'ACCEPTED', label: 'Accepted', at: 'accepted_at' },
-  { status: 'PREPARING', label: 'Preparing', at: 'preparing_at' },
-  { status: 'OUT_FOR_DELIVERY', label: 'Out for delivery', at: 'out_for_delivery_at' },
-  { status: 'DELIVERED', label: 'Delivered', at: 'delivered_at' },
-];
-
-function OrderStepper({ order }: { order: OrderView }) {
-  const currentIndex = STEPS.findIndex((step) => step.status === order.status);
-  return (
-    <ol className="stepper" aria-label="Order progress">
-      {STEPS.map((step, index) => {
-        const state =
-          index < currentIndex ? 'completed' : index === currentIndex ? 'active' : 'upcoming';
-        return (
-          <li key={step.status} className={`step step-${state}`}>
-            <span className="step-marker" aria-hidden="true">
-              {state === 'completed' ? (
-                <svg width="12" height="12" viewBox="0 0 12 12">
-                  <path
-                    d="M2 6.5 L4.8 9 L10 3.5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              ) : (
-                index + 1
-              )}
-            </span>
-            <span className="step-label">
-              {step.label}
-              {state === 'active' ? ', Current' : ''}
-              {state === 'completed' ? ', Done' : ''}
-            </span>
-            <span className="step-time tnum">{formatDayTime(order.schedule[step.at])}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-function OrderCard({
-  order,
-  busy,
-  onCancel,
-  onRefresh,
-}: {
-  order: OrderView;
-  busy: boolean;
-  onCancel: (order: OrderView) => Promise<void>;
-  onRefresh: (order: OrderView) => Promise<void>;
-}) {
-  // Cancelling is destructive, so it takes two steps, mirroring the double
-  // confirmation needed to place an order: the first click arms, the second acts.
-  const [cancelArmed, setCancelArmed] = useState(false);
-
-  return (
-    <article className="card order-card">
-      <div className="order-card-top">
-        <div>
-          <h2 className="title-md">Order {shortId(order.order_id)}</h2>
-          <p className="body-sm muted">
-            {order.restaurant_name ?? order.restaurant_id}, placed{' '}
-            {formatDayTime(order.placed_at)}
-          </p>
-        </div>
-        <p className="label-md">{statusLabel(order.status)}</p>
-      </div>
-
-      <p className="body-sm">
-        {order.item_count} {order.item_count === 1 ? 'item' : 'items'}, total{' '}
-        <span className="price tnum">{formatInr(order.total_inr)}</span>
-      </p>
-      <p className="hint">All amounts in {order.currency}.</p>
-
-      <p className="body-sm muted">
-        {order.items.map((item) => `${item.name} x ${item.quantity}`).join(', ')}
-      </p>
-
-      {order.status === 'CANCELLED' ? (
-        <p className="warning-text">
-          Cancelled{order.cancelled_at ? ` at ${formatDayTime(order.cancelled_at)}` : ''}.
-        </p>
-      ) : (
-        <OrderStepper order={order} />
-      )}
-
-      {!order.is_terminal && order.status !== 'CANCELLED' ? (
-        <p className="hint tnum">
-          {formatEta(order.eta_minutes_remaining)} remaining, arriving by{' '}
-          {formatDayTime(order.promised_by)}.
-        </p>
-      ) : null}
-
-      <div className="button-row">
-        {!order.is_terminal && order.status !== 'CANCELLED' ? (
-          <Button
-            variant="secondary"
-            className="btn-small"
-            disabled={busy}
-            onClick={() => void onRefresh(order)}
-          >
-            Refresh status
-          </Button>
-        ) : null}
-        {order.cancellable && !cancelArmed ? (
-          <Button
-            variant="danger"
-            className="btn-small"
-            disabled={busy}
-            onClick={() => setCancelArmed(true)}
-          >
-            Cancel order
-          </Button>
-        ) : null}
-        {order.cancellable && cancelArmed ? (
-          <>
-            <Button
-              variant="danger"
-              className="btn-small"
-              disabled={busy}
-              onClick={() => {
-                setCancelArmed(false);
-                void onCancel(order);
-              }}
-            >
-              Confirm cancellation
-            </Button>
-            <Button
-              variant="secondary"
-              className="btn-small"
-              disabled={busy}
-              onClick={() => setCancelArmed(false)}
-            >
-              Keep order
-            </Button>
-          </>
-        ) : null}
-      </div>
-    </article>
-  );
-}
+import { Illustration } from '../components/Illustration';
+import { OrderCard } from '../components/orders/OrderCard';
+import { Button, Skeleton } from '../components/primitives';
+import { cn } from '../components/primitives/utils';
+import type { OrderView } from '../types';
 
 export function OrdersView() {
   const [orders, setOrders] = useState<OrderView[] | null>(null);
@@ -214,20 +69,49 @@ export function OrdersView() {
   }
 
   return (
-    <section aria-label="Your orders">
-      <div className="row space-between section-title">
-        <h1 className="headline-md">Your orders</h1>
-        <Button variant="secondary" className="btn-small" onClick={() => void load()} disabled={loading}>
+    <section aria-label="Your orders" className="mx-auto flex max-w-[720px] flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-bold">Your orders</h1>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => void load()}
+          disabled={loading}
+        >
           Refresh statuses
         </Button>
       </div>
 
-      {error ? <ErrorText message={error} /> : null}
+      {error ? (
+        <p
+          role="alert"
+          className={cn(
+            'rounded-[var(--radius-md)] border border-[var(--color-nonveg)]',
+            'px-3 py-2 text-sm text-[var(--color-nonveg)]',
+          )}
+        >
+          {error}
+        </p>
+      ) : null}
 
-      {loading && orders === null ? <StateText>Loading orders...</StateText> : null}
+      {loading && orders === null ? (
+        <div role="status" aria-label="Loading orders" className="flex flex-col gap-3">
+          <Skeleton className="h-28 w-full" />
+          <Skeleton className="h-28 w-full" />
+        </div>
+      ) : null}
 
       {!loading && orders !== null && orders.length === 0 ? (
-        <StateText>No orders yet. Ask Genie for something, or browse restaurants.</StateText>
+        <div className="flex flex-col items-center gap-3 py-8 text-center">
+          <Illustration
+            name="empty-orders"
+            className="h-40 w-40"
+            title="No orders yet"
+          />
+          <p className="text-sm text-[var(--text-muted)]">
+            No orders yet. Ask Genie for something, or browse restaurants.
+          </p>
+        </div>
       ) : null}
 
       {orders?.map((order) => (

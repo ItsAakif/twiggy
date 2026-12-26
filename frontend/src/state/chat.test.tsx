@@ -53,6 +53,7 @@ function ChatPane() {
       <p data-testid="live">
         {state.orderStatus ? `${state.orderStatus.order_id}:${state.orderStatus.status}` : 'none'}
       </p>
+      <p data-testid="suggestions">{state.suggestions.join('|')}</p>
       {state.messages.map((message) => (
         <p key={message.id} data-testid="msg">
           {message.content}
@@ -290,5 +291,67 @@ describe('ChatProvider overlapping streams (order-watch window)', () => {
     expect(text('streaming')).toBe('false');
     expect(text('finish')).toBe('answered');
     expect(container.textContent).not.toContain('stopped early');
+  });
+});
+
+describe('ChatProvider suggestion chips', () => {
+  function runStartEvent(): ChatStreamEvent {
+    return {
+      event: 'run.start',
+      data: { run_id: 'r1', turn_id: 't1', session_id: 's1', resumed: false, ts: 't' },
+    };
+  }
+
+  function runEndEvent(): ChatStreamEvent {
+    return {
+      event: 'run.end',
+      data: {
+        run_id: 'r1',
+        turn_id: 't1',
+        finish_reason: 'answered',
+        usage: USAGE,
+        tool_call_count: 0,
+        latency_ms: 10,
+      },
+    };
+  }
+
+  it('never derives suggestions from streaming deltas alone', async () => {
+    streamMock.mockImplementation(async ({ onEvent }) => {
+      onEvent(runStartEvent());
+      onEvent({
+        event: 'message.delta',
+        data: { message_id: 'm1', seq: 1, delta: 'Kya loge, poha ya idli?' },
+      });
+      onEvent(runEndEvent());
+    });
+    await renderApp();
+    await act(async () => {
+      await sendFn?.('hello');
+    });
+    expect(text('suggestions')).toBe('');
+  });
+
+  it('sets suggestions from the final message text and clears them on the next send', async () => {
+    streamMock.mockImplementationOnce(async ({ onEvent }) => {
+      onEvent(runStartEvent());
+      onEvent({
+        event: 'message.end',
+        data: { message_id: 'm1', content: 'Kya loge, poha ya idli?', finish_reason: 'stop' },
+      });
+      onEvent(runEndEvent());
+    });
+    await renderApp();
+    await act(async () => {
+      await sendFn?.('hello');
+    });
+    expect(text('suggestions')).toBe('poha|idli');
+
+    // The next user send clears the chips immediately, before any new frame.
+    streamMock.mockImplementationOnce(async () => {});
+    await act(async () => {
+      await sendFn?.('poha');
+    });
+    expect(text('suggestions')).toBe('');
   });
 });

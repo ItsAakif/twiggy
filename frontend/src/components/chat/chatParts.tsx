@@ -1,97 +1,32 @@
-// Chat stream pieces: message bubbles with the asymmetric radius motif, the tool
-// call trace (G1), the clarify question chips, the confirmation card with the full
-// bill and the over-2000 second confirmation, and the order placed card.
+// Chat stream pieces for the redesign: the clarify question chips, the
+// confirmation card with the full bill and the over-limit second confirmation,
+// the order placed card with live tracking, the stream error note and the chat
+// input. Message bubbles, the streaming indicator and the tool trace live in
+// their own components (MessageBubble, StreamingDots, TracePanel). Every prop,
+// callback, conditional and text here is behavior-pinned by chatParts.test.tsx,
+// which must keep passing unmodified; only the styling changed.
 
 import { useState } from 'react';
-import type {
-  ClarifyEvent,
-  OrderPlacedEvent,
-  OrderStatusEvent,
-} from '../../types';
-import type { ChatMessage, ConfirmState, ToolTraceEntry } from '../../state/chatReducer';
-import { formatClock, formatDayTime, formatEta, statusLabel, warningText } from '../../utils/format';
+import type { ClarifyEvent, OrderPlacedEvent, OrderStatusEvent } from '../../types';
+import type { ConfirmState } from '../../state/chatReducer';
+import {
+  formatClock,
+  formatDayTime,
+  formatEta,
+  statusLabel,
+  warningText,
+} from '../../utils/format';
 import { billRows, formatInr } from '../../utils/money';
 import { BillRows } from '../BillRows';
-import { Button, ErrorText } from '../ui';
+import { Button, Input } from '../primitives';
+import { cn } from '../primitives/utils';
 
-export function MessageBubble({ message }: { message: ChatMessage }) {
-  return (
-    <div className={`chat-row chat-row-${message.role}`}>
-      <div className={`bubble bubble-${message.role}`}>
-        <p className="bubble-text chat-text">{message.content}</p>
-        {message.pending ? (
-          <p className="hint">
-            <span className="streaming-cursor" aria-hidden="true" /> Genie is writing...
-          </p>
-        ) : null}
-      </div>
-    </div>
-  );
-}
+const CARD_CLASS = cn(
+  'flex flex-col gap-3 rounded-[var(--radius-card)] border',
+  'border-[var(--color-border)] bg-[var(--surface)] p-4 shadow-[var(--shadow-card)]',
+);
 
-function statusWord(status: ToolTraceEntry['status']): string {
-  switch (status) {
-    case 'ok':
-      return 'done';
-    case 'rejected':
-      return 'rejected';
-    case 'error':
-      return 'failed';
-    case 'running':
-      return 'running';
-  }
-}
-
-export function ToolTracePanel({ entries }: { entries: ToolTraceEntry[] }) {
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  if (entries.length === 0) {
-    return null;
-  }
-  return (
-    <section className="tool-trace-panel" aria-label="Tool call trace">
-      <h3 className="label-sm muted">Tool calls</h3>
-      <ul className="trace-list">
-        {entries.map((entry) => {
-          const expanded = expandedId === entry.toolCallId;
-          const word = statusWord(entry.status);
-          const seconds =
-            entry.durationMs !== null ? `${(entry.durationMs / 1000).toFixed(1)}s` : null;
-          return (
-            <li key={entry.toolCallId}>
-              <button
-                type="button"
-                className="trace-row"
-                aria-expanded={expanded}
-                onClick={() => setExpandedId(expanded ? null : entry.toolCallId)}
-              >
-                <span>
-                  {entry.summary ?? entry.name}
-                  {seconds ? ` in ${seconds}` : ''}
-                </span>
-                <span className={`trace-status trace-status-${entry.status}`}>
-                  {seconds ? `${seconds}, ` : ''}
-                  {word}
-                </span>
-              </button>
-              {expanded ? (
-                <div className="trace-detail">
-                  <p className="mono-sm">Tool: {entry.name}</p>
-                  {entry.args !== undefined ? (
-                    <pre className="mono-sm">{JSON.stringify(entry.args, null, 2)}</pre>
-                  ) : null}
-                  {entry.resultBrief ? <p className="mono-sm">{entry.resultBrief}</p> : null}
-                  {entry.errorCode ? (
-                    <p className="mono-sm">Error code: {entry.errorCode}</p>
-                  ) : null}
-                </div>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
+const HINT_CLASS = 'text-xs text-[var(--text-muted)]';
 
 export function ClarifyCard({
   clarify,
@@ -103,14 +38,15 @@ export function ClarifyCard({
   onChoose: (value: string) => void;
 }) {
   return (
-    <section className="clarify-card" aria-label="Clarifying question">
-      <p className="body-md">{clarify.question}</p>
-      <div className="chip-row">
+    <section aria-label="Clarifying question" className={CARD_CLASS}>
+      <p className="text-sm">{clarify.question}</p>
+      <div className="flex flex-wrap gap-2">
         {clarify.options.map((option) => (
           <Button
             key={option.id}
             variant="secondary"
-            className="chip"
+            size="sm"
+            className="rounded-[var(--radius-full)]"
             disabled={disabled}
             onClick={() => onChoose(option.value)}
           >
@@ -119,7 +55,7 @@ export function ClarifyCard({
         ))}
       </div>
       {clarify.allow_free_text ? (
-        <p className="hint">Or type your own answer in the message box below.</p>
+        <p className={HINT_CLASS}>Or type your own answer in the message box below.</p>
       ) : null}
     </section>
   );
@@ -144,25 +80,33 @@ export function ConfirmCard({
   const needsSecondAck = confirm.requires_ack && !confirm.acknowledged;
 
   return (
-    <section className="confirm-card" aria-label="Order confirmation">
-      <h3 className="headline-sm">Confirm your order</h3>
+    <section aria-label="Order confirmation" className={CARD_CLASS}>
+      <h3 className="text-base font-bold">Confirm your order</h3>
       {confirm.restaurant_name ? (
-        <p className="body-sm muted">{confirm.restaurant_name}</p>
+        <p className="text-sm text-[var(--text-muted)]">{confirm.restaurant_name}</p>
       ) : null}
       <BillRows rows={rows} currency={confirm.currency} />
-      <p className="hint">
+      <p className={HINT_CLASS}>
         ETA {formatEta(confirm.eta_minutes)}. This confirmation expires at{' '}
         {formatClock(confirm.expires_at)}.
       </p>
       {confirm.warnings.map((warning, index) => (
-        <p key={index} className="warning-text">
+        <p key={index} className="text-sm text-[var(--color-allergen)]">
           {warningText(warning)}
         </p>
       ))}
       {needsSecondAck ? (
-        <div className="confirm-warning">
-          <p className="body-md">
-            <span className="confirm-warning-icon" aria-hidden="true">
+        <div
+          className={cn(
+            'flex flex-col gap-2 rounded-[var(--radius-md)] border p-3',
+            'border-[var(--color-allergen)] bg-[var(--surface-muted)]',
+          )}
+        >
+          <p className="text-sm">
+            <span
+              className="mr-1 inline-flex text-[var(--color-allergen)]"
+              aria-hidden="true"
+            >
               <svg width="16" height="16" viewBox="0 0 16 16">
                 <path
                   d="M8 1.5 L15 14 L1 14 Z"
@@ -171,12 +115,17 @@ export function ConfirmCard({
                   strokeWidth="1.5"
                   strokeLinejoin="round"
                 />
-                <path d="M8 6 L8 9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                <path
+                  d="M8 6 L8 9.5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
                 <circle cx="8" cy="11.8" r="0.9" fill="currentColor" />
               </svg>
             </span>{' '}
-            This order is {formatInr(confirm.total_inr)}, above your confirmation limit.
-            Confirm the amount again before placing it.
+            This order is {formatInr(confirm.total_inr)}, above your confirmation
+            limit. Confirm the amount again before placing it.
           </p>
           <div>
             <Button variant="secondary" disabled={disabled} onClick={onAcknowledge}>
@@ -185,7 +134,7 @@ export function ConfirmCard({
           </div>
         </div>
       ) : (
-        <div className="button-row">
+        <div className="flex flex-wrap gap-2">
           <Button variant="primary" disabled={disabled} onClick={() => onSend('yes')}>
             Place order, {formatInr(confirm.total_inr)}
           </Button>
@@ -194,7 +143,7 @@ export function ConfirmCard({
           </Button>
         </div>
       )}
-      <p className="hint">Or type an edit below, like make it two.</p>
+      <p className={HINT_CLASS}>Or type an edit below, like make it two.</p>
     </section>
   );
 }
@@ -216,11 +165,21 @@ export function OrderPlacedCard({
   // statuses (for example "Placed" next to "Cancelled").
   const showLiveTracking = liveStatus != null && liveStatus.order_id === order.order_id;
   return (
-    <section className="order-placed-card" aria-label="Order placed">
-      <h3 className="headline-sm">
-        <span className="order-placed-icon" aria-hidden="true">
+    <section
+      aria-label="Order placed"
+      className={cn(CARD_CLASS, 'border-[var(--color-accent)]')}
+    >
+      <h3 className="flex items-center gap-2 text-base font-bold">
+        <span className="inline-flex text-[var(--color-accent)]" aria-hidden="true">
           <svg width="18" height="18" viewBox="0 0 18 18">
-            <circle cx="9" cy="9" r="8" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            <circle
+              cx="9"
+              cy="9"
+              r="8"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+            />
             <path
               d="M5.5 9.2 L8 11.5 L12.5 6.5"
               fill="none"
@@ -230,54 +189,65 @@ export function OrderPlacedCard({
               strokeLinejoin="round"
             />
           </svg>
-        </span>{' '}
+        </span>
         Order placed
       </h3>
-      <p className="body-md">{order.restaurant_name}</p>
-      <dl className="bill-rows">
-        <div className="bill-row">
-          <dt className="bill-label">Total</dt>
-          <dd className="bill-value tnum">{formatInr(order.total_inr)}</dd>
+      <p className="text-sm">{order.restaurant_name}</p>
+      <dl className="m-0 flex flex-col gap-1">
+        <div className="flex justify-between gap-2">
+          <dt className="text-sm text-[var(--text-muted)]">Total</dt>
+          <dd className="m-0 text-sm font-medium tabular-nums">
+            {formatInr(order.total_inr)}
+          </dd>
         </div>
         {!showLiveTracking ? (
-          <div className="bill-row">
-            <dt className="bill-label">Status</dt>
-            <dd className="bill-value">{statusLabel(order.status)}</dd>
+          <div className="flex justify-between gap-2">
+            <dt className="text-sm text-[var(--text-muted)]">Status</dt>
+            <dd className="m-0 text-sm font-medium">{statusLabel(order.status)}</dd>
           </div>
         ) : null}
-        <div className="bill-row">
-          <dt className="bill-label">ETA</dt>
-          <dd className="bill-value tnum">{formatEta(order.eta_minutes)}</dd>
+        <div className="flex justify-between gap-2">
+          <dt className="text-sm text-[var(--text-muted)]">ETA</dt>
+          <dd className="m-0 text-sm font-medium tabular-nums">
+            {formatEta(order.eta_minutes)}
+          </dd>
         </div>
-        <div className="bill-row">
-          <dt className="bill-label">Arriving by</dt>
-          <dd className="bill-value">{formatDayTime(order.estimated_delivery_at)}</dd>
+        <div className="flex justify-between gap-2">
+          <dt className="text-sm text-[var(--text-muted)]">Arriving by</dt>
+          <dd className="m-0 text-sm font-medium">
+            {formatDayTime(order.estimated_delivery_at)}
+          </dd>
         </div>
       </dl>
       {/* The live region stays mounted from the moment the card appears so the
           first frame is announced reliably; only its content is conditional. */}
-      <p className="hint" aria-live="polite">
+      <p className={HINT_CLASS} aria-live="polite">
         {showLiveTracking && liveStatus ? (
           <>
             Live tracking: <strong>{statusLabel(liveStatus.status)}</strong>
             {liveStatus.is_terminal ? null : (
-              <span className="tnum">, {formatEta(liveStatus.eta_minutes_remaining)} remaining</span>
+              <span className="tabular-nums">
+                , {formatEta(liveStatus.eta_minutes_remaining)} remaining
+              </span>
             )}
           </>
         ) : null}
       </p>
-      <p className="hint">All amounts in {order.currency}.</p>
+      <p className={HINT_CLASS}>All amounts in {order.currency}.</p>
       {order.tracking_url ? (
         // Only http(s) URLs become links; anything else renders as plain text so
         // a crafted tracking_url can never smuggle a javascript: href into the DOM.
         /^https?:\/\//.test(order.tracking_url) ? (
-          <p>
-            <a className="link" href={order.tracking_url}>
+          <p className="m-0">
+            <a
+              className="text-[var(--brand-strong)] underline"
+              href={order.tracking_url}
+            >
               Track order
             </a>
           </p>
         ) : (
-          <p className="hint">Tracking reference: {order.tracking_url}</p>
+          <p className={HINT_CLASS}>Tracking reference: {order.tracking_url}</p>
         )
       ) : null}
       <div>
@@ -290,7 +260,17 @@ export function OrderPlacedCard({
 }
 
 export function StreamErrorNote({ message }: { message: string }) {
-  return <ErrorText message={message} />;
+  return (
+    <p
+      role="alert"
+      className={cn(
+        'rounded-[var(--radius-md)] border border-[var(--color-nonveg)]',
+        'px-3 py-2 text-sm text-[var(--color-nonveg)]',
+      )}
+    >
+      {message}
+    </p>
+  );
 }
 
 export function ChatInput({
@@ -315,18 +295,18 @@ export function ChatInput({
 
   return (
     <form
-      className="chat-input"
+      className="flex items-center gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
     >
-      <label className="visually-hidden" htmlFor="chat-message">
+      <label className="sr-only" htmlFor="chat-message">
         Message Genie
       </label>
-      <input
+      <Input
         id="chat-message"
-        className="input chat-input-field"
+        className="flex-1"
         value={text}
         onChange={(event) => setText(event.target.value)}
         placeholder={hint}

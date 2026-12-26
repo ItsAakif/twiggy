@@ -11,6 +11,7 @@ import type {
   OrderStatusEvent,
   UsageEvent,
 } from '../types';
+import { detectChoiceOptions } from '../utils/choiceDetector';
 
 export interface ChatMessage {
   id: string;
@@ -38,6 +39,10 @@ export interface ChatState {
   sessionId: string | null;
   runId: string | null;
   messages: ChatMessage[];
+  // Clickable option chips for the latest agent choice question. Derived only
+  // from the final message.end text, never from streaming deltas, and cleared
+  // the moment the user sends anything.
+  suggestions: string[];
   trace: ToolTraceEntry[];
   clarify: ClarifyEvent | null;
   confirm: ConfirmState | null;
@@ -53,6 +58,7 @@ export const initialChatState: ChatState = {
   sessionId: null,
   runId: null,
   messages: [],
+  suggestions: [],
   trace: [],
   clarify: null,
   confirm: null,
@@ -82,6 +88,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           ...state.messages,
           { id: action.id, role: 'user', content: action.content, pending: false },
         ],
+        // A user send retires the previous turn's chips immediately.
+        suggestions: [],
       };
     case 'stream-start':
       return { ...state, streaming: true, streamError: null, finishReason: null };
@@ -166,6 +174,9 @@ function reduceEvent(state: ChatState, event: ChatStreamEvent): ChatState {
     }
     case 'message.end': {
       const data = event.data;
+      // Chips derive only from this final text; a non-choice answer clears any
+      // previous suggestions because the detector returns an empty array.
+      const suggestions = detectChoiceOptions(data.content);
       const exists = state.messages.some(
         (message) => message.id === data.message_id && message.role === 'genie',
       );
@@ -176,6 +187,7 @@ function reduceEvent(state: ChatState, event: ChatStreamEvent): ChatState {
             ...state.messages,
             { id: data.message_id, role: 'genie', content: data.content, pending: false },
           ],
+          suggestions,
         };
       }
       return {
@@ -185,6 +197,7 @@ function reduceEvent(state: ChatState, event: ChatStreamEvent): ChatState {
             ? { ...message, content: data.content, pending: false }
             : message,
         ),
+        suggestions,
       };
     }
     case 'tool.start': {

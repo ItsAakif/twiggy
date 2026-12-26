@@ -1,20 +1,25 @@
-// The Genie chat view (G1). Pure consumer of the ChatProvider: streaming deltas
-// rendered incrementally, the tool trace, clarify chips, the confirmation card
-// with the full bill, the over-limit second confirmation, and run.end driving
-// whether the input is enabled. All session state lives in the provider, so
-// switching views and coming back keeps the conversation and the server session.
+// The Genie chat view (G1), restyled on the redesign primitives. Pure consumer
+// of the ChatProvider: streaming deltas rendered incrementally, the tool trace,
+// clarify chips, the confirmation card with the full bill, the over-limit second
+// confirmation, suggestion chips under the latest agent choice question, and
+// run.end driving whether the input is enabled. All session state lives in the
+// provider, so switching views and coming back keeps the conversation and the
+// server session. Legacy chat classes are dropped: unlayered app.css rules
+// would beat the Tailwind utilities.
 
 import { useEffect, useRef } from 'react';
 import {
   ChatInput,
   ClarifyCard,
   ConfirmCard,
-  MessageBubble,
   OrderPlacedCard,
   StreamErrorNote,
-  ToolTracePanel,
 } from '../components/chat/chatParts';
-import { StateText } from '../components/ui';
+import { MessageBubble } from '../components/chat/MessageBubble';
+import { StreamingDots } from '../components/chat/StreamingDots';
+import { SuggestionChips } from '../components/chat/SuggestionChips';
+import { TracePanel } from '../components/chat/TracePanel';
+import { FadeIn } from '../components/Motion';
 import { useChat } from '../state/chat';
 
 function inputHint(streaming: boolean, finishReason: string | null): string {
@@ -47,25 +52,62 @@ export function ChatView({ onViewOrders }: { onViewOrders: () => void }) {
     if (element) {
       element.scrollTop = element.scrollHeight;
     }
-  }, [state.messages, state.trace, state.clarify, state.confirm, state.placedOrder, state.orderStatus]);
+  }, [
+    state.messages,
+    state.trace,
+    state.clarify,
+    state.confirm,
+    state.placedOrder,
+    state.orderStatus,
+    state.suggestions,
+  ]);
 
   const streaming = state.streaming;
+  // Chips belong to the latest agent message only; a user send clears them in
+  // the reducer, so they can never sit under an older message.
+  const lastGenieId =
+    [...state.messages].reverse().find((message) => message.role === 'genie')?.id ?? null;
 
   return (
-    <section className="chat-view" aria-label="Chat with Genie">
-      <div className="chat-stream" ref={scrollRef}>
+    <section
+      aria-label="Chat with Genie"
+      className="mx-auto flex max-w-[720px] flex-col gap-3"
+    >
+      <div
+        ref={scrollRef}
+        className="flex max-h-[calc(100vh-300px)] min-h-[240px] flex-col gap-3 overflow-y-auto p-1"
+      >
         {state.messages.length === 0 && !streaming ? (
-          <StateText>
+          <p
+            className={
+              "rounded-[var(--radius-card)] border border-[var(--color-border)] " +
+              "bg-[var(--surface)] p-4 text-sm text-[var(--text-muted)]"
+            }
+          >
             Ask Genie for something, for example something spicy under ₹300 with no
             peanuts, vegetarian.
-          </StateText>
+          </p>
         ) : null}
 
-        {state.messages.map((message) => (
-          <MessageBubble key={message.id} message={message} />
-        ))}
+        {state.messages.map((message) => {
+          const isAgent = message.role === 'genie';
+          return (
+            <FadeIn key={message.id}>
+              <MessageBubble role={isAgent ? 'agent' : 'user'} text={message.content}>
+                {isAgent ? <StreamingDots active={message.pending} /> : null}
+                {message.id === lastGenieId && state.suggestions.length > 0 ? (
+                  <SuggestionChips
+                    options={state.suggestions}
+                    disabled={streaming}
+                    onPick={(option) => void send(option)}
+                  />
+                ) : null}
+              </MessageBubble>
+            </FadeIn>
+          );
+        })}
 
-        <ToolTracePanel entries={state.trace} />
+        <TracePanel events={state.trace} />
 
         {state.clarify ? (
           <ClarifyCard
@@ -95,7 +137,9 @@ export function ChatView({ onViewOrders }: { onViewOrders: () => void }) {
         {state.streamError ? <StreamErrorNote message={state.streamError.message} /> : null}
 
         {state.finishReason === 'awaiting_confirmation' && state.confirm ? (
-          <p className="hint">Waiting for your confirmation above.</p>
+          <p className="text-xs text-[var(--text-muted)]">
+            Waiting for your confirmation above.
+          </p>
         ) : null}
       </div>
 
