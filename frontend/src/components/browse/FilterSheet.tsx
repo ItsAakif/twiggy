@@ -1,9 +1,11 @@
 // Hand-rolled mobile filter sheet: a bottom sheet over a dimmed overlay, with
-// Escape to close, an overlay click to close, and a close button. No focus
+// Escape to close, an overlay click to close, and a close button. Opening moves
+// focus into the dialog, and closing returns it to the element that held focus
+// before the sheet opened (the Filters trigger in the browse view). No focus
 // trap, matching the legacy drawer and the cart sheet. The filters themselves
 // are controlled by the parent, so the sheet only presents them.
 
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Button } from '../primitives';
 
 export function FilterSheet({
@@ -15,18 +17,38 @@ export function FilterSheet({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  // Track the latest onClose without re-running the focus effect on every
+  // render: a re-run would yank focus out of a control the user is using.
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
   useEffect(() => {
     if (!open) {
       return;
     }
+    const previous = document.activeElement;
+    returnFocusRef.current = previous instanceof HTMLElement ? previous : null;
+    dialogRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      const target = returnFocusRef.current;
+      returnFocusRef.current = null;
+      if (target && document.contains(target)) {
+        target.focus();
+      }
+    };
+  }, [open]);
 
   if (!open) {
     return null;
@@ -34,6 +56,8 @@ export function FilterSheet({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="fixed inset-0 z-40 flex flex-col justify-end"
       role="dialog"
       aria-modal="true"

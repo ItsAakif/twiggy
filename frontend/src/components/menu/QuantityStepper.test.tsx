@@ -29,6 +29,7 @@ interface StepperProps {
   onChange: (next: number) => void;
   min?: number;
   max?: number;
+  itemName?: string;
 }
 
 function renderStepper(props: StepperProps): void {
@@ -82,5 +83,21 @@ describe('QuantityStepper', () => {
     renderStepper({ value: 1, onChange: vi.fn() });
     expect(buttonByLabel('Decrease quantity').disabled).toBe(true);
     expect(buttonByLabel('Increase quantity').disabled).toBe(false);
+  });
+
+  it('appends the item name to both button labels when itemName is given', () => {
+    renderStepper({ value: 2, onChange: vi.fn(), itemName: 'Masala Dosa' });
+    expect(buttonByLabel('Decrease quantity for Masala Dosa')).toBeInstanceOf(
+      HTMLButtonElement,
+    );
+    expect(buttonByLabel('Increase quantity for Masala Dosa')).toBeInstanceOf(
+      HTMLButtonElement,
+    );
+  });
+
+  it('keeps the generic labels when itemName is absent', () => {
+    renderStepper({ value: 2, onChange: vi.fn() });
+    expect(buttonByLabel('Decrease quantity')).toBeInstanceOf(HTMLButtonElement);
+    expect(buttonByLabel('Increase quantity')).toBeInstanceOf(HTMLButtonElement);
   });
 });

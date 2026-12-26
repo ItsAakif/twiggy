@@ -331,6 +331,29 @@ describe('filter sheet and filter wiring', () => {
     });
     expect(lastQuery().cuisine).toBe('Desserts');
   });
+
+  it('returns focus to the Filters trigger when the sheet closes', async () => {
+    stubMatchMedia({ mobile: true });
+    mocks.profile = { city: 'Pune' };
+    await renderBrowse();
+    const trigger = buttonByText('Filters');
+    // A real click focuses the trigger first; jsdom does not, so focus it by
+    // hand to model the browser before opening the sheet.
+    trigger.focus();
+    await act(async () => {
+      click(trigger);
+    });
+    const dialog = container.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    // Focus must move into the dialog first, otherwise the restore assertion
+    // below would pass vacuously.
+    expect(document.activeElement).toBe(dialog);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
 });
 
 describe('pagination and loading', () => {
@@ -484,6 +507,93 @@ describe('pagination and loading', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('advances the request offset by the raw fetched count after an overlap', async () => {
+    // Pages are keyed by the requested offset, like the real server window.
+    // Page 2 overlaps page 1 by one row, so the deduped list grows by one
+    // while the raw window advances by two.
+    const pages: Record<number, { hits: RestaurantHit[]; total: number }> = {
+      0: {
+        hits: [
+          makeHit({ restaurant_id: 'R1', name: 'Alpha' }),
+          makeHit({ restaurant_id: 'R2', name: 'Beta' }),
+        ],
+        total: 5,
+      },
+      2: {
+        hits: [
+          makeHit({ restaurant_id: 'R2', name: 'Beta' }),
+          makeHit({ restaurant_id: 'R3', name: 'Gamma' }),
+        ],
+        total: 5,
+      },
+      4: {
+        hits: [
+          makeHit({ restaurant_id: 'R4', name: 'Delta' }),
+          makeHit({ restaurant_id: 'R5', name: 'Epsilon' }),
+        ],
+        total: 5,
+      },
+    };
+    mocks.profile = { city: 'Pune' };
+    mocks.restaurants.mockImplementation((query: Record<string, unknown>) => {
+      const offset = Number(query.offset ?? 0);
+      const page = pages[offset] ?? { hits: [], total: 5 };
+      return Promise.resolve(makeResponse(query, page.hits, page.total));
+    });
+    await renderBrowse();
+    await act(async () => {
+      click(buttonByText('Load more'));
+    });
+    expect(lastQuery().offset).toBe(2);
+    expect(container.textContent).toContain('Gamma');
+    // The deduped list holds 3 rows, but the next request must read the raw
+    // window at offset 4, not repeat offset 3.
+    await act(async () => {
+      click(buttonByText('Load more'));
+    });
+    expect(lastQuery().offset).toBe(4);
+    expect(container.textContent).toContain('Delta');
+    expect(container.textContent).toContain('Epsilon');
+    const loadMoreVisible = Array.from(container.querySelectorAll('button')).some(
+      (button) => (button.textContent ?? '').includes('Load more'),
+    );
+    expect(loadMoreVisible).toBe(false);
+  });
+
+  it('cannot wedge re-fetching one page when a page returns only duplicates', async () => {
+    // Page at offset 1 returns only a row the list already holds. The raw
+    // window must still advance, or every later click re-reads offset 1.
+    const pages: Record<number, { hits: RestaurantHit[]; total: number }> = {
+      0: { hits: [makeHit({ restaurant_id: 'R1', name: 'Alpha' })], total: 3 },
+      1: { hits: [makeHit({ restaurant_id: 'R1', name: 'Alpha' })], total: 3 },
+      2: { hits: [makeHit({ restaurant_id: 'R2', name: 'Beta' })], total: 3 },
+    };
+    mocks.profile = { city: 'Pune' };
+    mocks.restaurants.mockImplementation((query: Record<string, unknown>) => {
+      const offset = Number(query.offset ?? 0);
+      const page = pages[offset] ?? { hits: [], total: 3 };
+      return Promise.resolve(makeResponse(query, page.hits, page.total));
+    });
+    await renderBrowse();
+    await act(async () => {
+      click(buttonByText('Load more'));
+    });
+    // The duplicate added no row, but the raw window moved to offset 2.
+    expect(container.textContent).not.toContain('Beta');
+    await act(async () => {
+      click(buttonByText('Load more'));
+    });
+    const offsets = mocks.restaurants.mock.calls.map(
+      (call) => (call[0] as Record<string, unknown>).offset,
+    );
+    expect(offsets).toEqual([0, 1, 2]);
+    expect(container.textContent).toContain('Beta');
+    const loadMoreVisible = Array.from(container.querySelectorAll('button')).some(
+      (button) => (button.textContent ?? '').includes('Load more'),
+    );
+    expect(loadMoreVisible).toBe(false);
+  });
 });
 
 describe('debounced search', () => {
@@ -605,5 +715,26 @@ describe('city default and chip rule', () => {
     });
     expect(cityChips()).toHaveLength(0);
     expect(lastQuery().city).toBeUndefined();
+  });
+
+  it('names the applied city in the results summary as plain text', async () => {
+    mocks.profile = { city: 'Pune' };
+    mocks.restaurants.mockImplementation((query: Record<string, unknown>) =>
+      Promise.resolve(
+        makeResponse(query, [makeHit({ restaurant_id: 'R1' })], 12),
+      ),
+    );
+    await renderBrowse();
+    expect(container.textContent).toContain('12 restaurants in Pune found');
+    // The owner directive: the summary names the default city as plain text,
+    // and the removable chip still appears only on an explicit user choice.
+    expect(cityChips()).toHaveLength(0);
+  });
+
+  it('omits the city from the results summary when no city filter is active', async () => {
+    mocks.profile = null;
+    await renderBrowse();
+    expect(container.textContent).toContain('1 restaurant found');
+    expect(container.textContent).not.toContain('restaurant in');
   });
 });

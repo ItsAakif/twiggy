@@ -93,4 +93,13 @@ describe('detectChoiceOptions fail-safe corpus', () => {
       detectChoiceOptions('Would you like <img src=x> or <script>alert(1)</script>?'),
     ).toEqual([]);
   });
+
+  it('returns no options when an alternative is clause-shaped', () => {
+    expect(
+      detectChoiceOptions('Would you like plain naan or should I add butter naan?'),
+    ).toEqual([]);
+    expect(
+      detectChoiceOptions('Would you like to add a dessert, a drink or both?'),
+    ).toEqual([]);
+  });
 });

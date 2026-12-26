@@ -237,6 +237,7 @@ export function CartPanel({
                     <QuantityStepper
                       value={line.quantity}
                       min={0}
+                      itemName={line.name}
                       onChange={(next) => {
                         if (busyLine !== null) {
                           return;

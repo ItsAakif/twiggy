@@ -30,6 +30,8 @@ const PROFILE = vi.hoisted(() => ({
 vi.mock('../state/auth', () => ({
   useAuth: () => ({
     status: 'authenticated',
+    // The same object reference every call: ProfileView's load effect keys on
+    // profile identity, so a fresh object per render would wipe form edits.
     profile: PROFILE,
     login: vi.fn(),
     signup: vi.fn(),
@@ -78,6 +80,7 @@ let root: Root;
 
 beforeEach(() => {
   saveProfile.mockReset().mockResolvedValue(PROFILE);
+  PROFILE.city = 'Pune';
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
     matches: false,
     media: query,
@@ -214,5 +217,25 @@ describe('save payload parity', () => {
       }),
     );
     expect(container.textContent).toContain('Profile saved.');
+  });
+
+  it('omits the city key when the stored city is empty', async () => {
+    // An account created through the API can carry an empty city. The NOT
+    // NULL guard then keeps the key out of the PATCH body entirely instead of
+    // sending an explicit null or an empty string.
+    PROFILE.city = '';
+    await renderView();
+    await submitForm();
+    expect(saveProfile).toHaveBeenCalledTimes(1);
+    const payload = saveProfile.mock.calls[0][0] as Record<string, unknown>;
+    expect(JSON.stringify(payload)).toBe(
+      JSON.stringify({
+        display_name: 'Asha',
+        diet: 'eggetarian',
+        allergens: ['soy', 'shellfish'],
+        default_budget_inr: 500,
+        address_line: '12 MG Road',
+      }),
+    );
   });
 });

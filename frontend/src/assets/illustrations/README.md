@@ -12,8 +12,10 @@ attribution required. The scenes were downloaded from the unDraw CDN and
 recolored onto the brand family so the set carries one hue:
 
 - The single accent `#6C63FF` became the brand primary `#FC8019`.
-- Secondary accent hues were remapped to brand tones, keeping each shape's
-  relative lightness so the shading still reads:
+- Secondary accent hues were mapped to the nearest brand tints rather than
+  matched exactly; the mid and pale tiers come out somewhat lighter (measured
+  up to about 16 L*), so shapes keep their roles but the shading reads softer
+  than the unDraw original:
 
 | unDraw secondary | Became | Reason |
 | --- | --- | --- |

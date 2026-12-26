@@ -184,6 +184,20 @@ function cleanOption(raw: string): string {
   return raw.replace(/[\s,.;:!?]+$/, '').trim();
 }
 
+// A label that opens with a lead-in word or an infinitive frame ("should I
+// add ...", "to add ...") is a question fragment, not an option. This is
+// checked inside isValidOption so every candidate is screened, not only the
+// first extracted one. The infinitive marker is deliberately not part of
+// LEAD_IN_WORDS: extractFirstOption treats a lead-in start as a pure frame
+// and skips the segment, which would let the remaining fragments through as
+// options; here the clause poisons the whole parse instead.
+function opensWithClauseFrame(option: string): boolean {
+  if (startsWithWord(option, 'to')) {
+    return true;
+  }
+  return LEAD_IN_WORDS.some((word) => startsWithWord(option, word));
+}
+
 // One invalid option poisons the whole parse: a half-right chip row is worse
 // than no chips, because the labels are sent back to the agent verbatim.
 function isValidOption(option: string): boolean {
@@ -197,6 +211,9 @@ function isValidOption(option: string): boolean {
     return false;
   }
   if (/[,?!;:<>\n\r]/.test(option)) {
+    return false;
+  }
+  if (opensWithClauseFrame(option)) {
     return false;
   }
   return option.split(/\s+/).length <= MAX_OPTION_WORDS;

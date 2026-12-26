@@ -106,6 +106,9 @@ export function BrowseView({
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const [sheetOpen, setSheetOpen] = useState(false);
+  // Raw pagination window: advanced by the fetched row count, not the deduped
+  // list length, so an overlapping page cannot pull the next offset backwards.
+  const offsetRef = useRef(0);
   // Below the md breakpoint the filter grid collapses into a sheet.
   const isMobile = useMediaQuery('(max-width: 767px)');
 
@@ -132,6 +135,8 @@ export function BrowseView({
 
   useEffect(() => {
     const { requestId, signal } = beginRequest();
+    // A new search restarts the raw pagination window.
+    offsetRef.current = 0;
     setLoading(true);
     // A page one search replaces the list, so any in-flight append is dead.
     setLoadingMore(false);
@@ -144,6 +149,7 @@ export function BrowseView({
         if (isStale(requestId)) {
           return;
         }
+        offsetRef.current = response.restaurants.length;
         setItems(response.restaurants);
         setTotal(response.total);
       })
@@ -161,7 +167,8 @@ export function BrowseView({
   }, [activeFilters, beginRequest, isStale]);
 
   const loadMore = useCallback(() => {
-    if (loading || loadingMore || items.length === 0 || items.length >= total) {
+    const offset = offsetRef.current;
+    if (loading || loadingMore || offset === 0 || offset >= total) {
       return;
     }
     const { requestId, signal } = beginRequest();
@@ -169,7 +176,7 @@ export function BrowseView({
     setError(null);
     raceWithSignal(
       catalogApi.restaurants(
-        buildQuery(activeFilters.filters, activeFilters.q, items.length),
+        buildQuery(activeFilters.filters, activeFilters.q, offset),
       ),
       signal,
     )
@@ -177,6 +184,9 @@ export function BrowseView({
         if (isStale(requestId)) {
           return;
         }
+        // Advance by the raw fetched count even when dedup drops rows, so the
+        // next request reads the next server window instead of repeating one.
+        offsetRef.current = offset + response.restaurants.length;
         setItems((existing) => {
           // Pages can overlap when the data shifts between requests; never
           // render the same restaurant twice.
@@ -197,13 +207,13 @@ export function BrowseView({
           setLoadingMore(false);
         }
       });
-  }, [loading, loadingMore, items.length, total, activeFilters, beginRequest, isStale]);
+  }, [loading, loadingMore, total, activeFilters, beginRequest, isStale]);
 
   // Infinite scroll: the sentinel loads the next page when it enters the
   // viewport. The button below stays as the explicit fallback and the test
   // hook, and no observer exists in environments without IntersectionObserver.
   const sentinelRef = useRef<HTMLDivElement | null>(null);
-  const hasMore = items.length > 0 && items.length < total;
+  const hasMore = offsetRef.current > 0 && offsetRef.current < total;
 
   useEffect(() => {
     const node = sentinelRef.current;
@@ -448,7 +458,9 @@ export function BrowseView({
         <p className="text-sm text-[var(--text-muted)]" aria-live="polite">
           {loading && items.length === 0
             ? 'Searching restaurants...'
-            : `${total} ${total === 1 ? 'restaurant' : 'restaurants'} found`}
+            : filters.city
+              ? `${total} ${total === 1 ? 'restaurant' : 'restaurants'} in ${filters.city} found`
+              : `${total} ${total === 1 ? 'restaurant' : 'restaurants'} found`}
         </p>
         {chips.length > 0 ? (
           <Button variant="ghost" size="sm" onClick={clearAll}>

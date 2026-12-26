@@ -211,12 +211,6 @@ function buttonByLabel(label: string): HTMLButtonElement {
   return found;
 }
 
-function buttonsByLabel(label: string): HTMLButtonElement[] {
-  return Array.from(container.querySelectorAll('button')).filter(
-    (button) => button.getAttribute('aria-label') === label,
-  );
-}
-
 function click(element: HTMLElement): void {
   element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 }
@@ -236,15 +230,31 @@ describe('CartPanel', () => {
     expect(container.querySelector('[aria-label="Quantity 1"]')).not.toBeNull();
   });
 
+  it('labels the stepper buttons with the line item name', async () => {
+    await renderPanel();
+    expect(buttonByLabel('Decrease quantity for Masala Dosa')).toBeInstanceOf(
+      HTMLButtonElement,
+    );
+    expect(buttonByLabel('Increase quantity for Masala Dosa')).toBeInstanceOf(
+      HTMLButtonElement,
+    );
+    expect(buttonByLabel('Decrease quantity for Filter Coffee')).toBeInstanceOf(
+      HTMLButtonElement,
+    );
+    expect(buttonByLabel('Increase quantity for Filter Coffee')).toBeInstanceOf(
+      HTMLButtonElement,
+    );
+  });
+
   it('calls the cart actions from the stepper and the remove button', async () => {
     await renderPanel();
     await act(async () => {
-      click(buttonsByLabel('Increase quantity')[0]);
+      click(buttonByLabel('Increase quantity for Masala Dosa'));
     });
     expect(mocks.setQuantity).toHaveBeenCalledWith('D1', 3);
     // Minus on the line with quantity 1 removes it, as before the restyle.
     await act(async () => {
-      click(buttonsByLabel('Decrease quantity')[1]);
+      click(buttonByLabel('Decrease quantity for Filter Coffee'));
     });
     expect(mocks.removeItem).toHaveBeenCalledWith('D2');
     await act(async () => {
