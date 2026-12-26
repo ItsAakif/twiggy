@@ -119,18 +119,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.mcp_server = mount_mcp(application, path=resolved.mcp_path or MCP_PATH)
 
     async def health(session: AsyncSession = Depends(get_session)) -> JSONResponse:
-        """Public liveness probe; the database round trip decides the answer."""
+        """Public liveness probe; the database round trip decides the answer.
+
+        The llm_* fields are additive judge guidance, present on both the ok and
+        the degraded answer: they tell an evaluator which provider, model and key
+        plan this deployment runs and the provider's daily request cap, so
+        automated testing can be planned around the free-tier limit instead of
+        failing on a 429 mid-session. They are labels from settings, not live
+        detection - the remaining quota is only visible in the provider console.
+        """
+        llm = {
+            "llm_provider": resolved.llm_provider,
+            "llm_model": resolved.llm_model,
+            "llm_key_plan": resolved.llm_key_plan,
+            "llm_daily_free_cap": resolved.llm_daily_free_cap,
+        }
         try:
             await session.execute(text("SELECT 1"))
         except Exception:
             logger.warning("health.db_down")
             return JSONResponse(
                 status_code=503,
-                content={"status": "degraded", "db": "down", "version": APP_VERSION},
+                content={"status": "degraded", "db": "down", "version": APP_VERSION, **llm},
             )
         return JSONResponse(
             status_code=200,
-            content={"status": "ok", "db": "up", "version": APP_VERSION},
+            content={"status": "ok", "db": "up", "version": APP_VERSION, **llm},
         )
 
     application.add_api_route("/health", health, methods=["GET"], tags=["health"])

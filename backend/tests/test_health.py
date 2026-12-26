@@ -27,6 +27,13 @@ async def test_api_health_reports_ok(seeded_db: None, client: httpx.AsyncClient)
     assert body["status"] == "ok"
     assert body["db"] == "up"
     assert body["version"]
+    # Judge guidance: the deployment tells evaluators the model, key plan and the
+    # provider's daily request cap so automated testing can be planned around it.
+    assert body["llm_provider"] == "gemini"
+    assert body["llm_model"]
+    assert body["llm_key_plan"] in {"free", "paid"}
+    assert isinstance(body["llm_daily_free_cap"], int)
+    assert body["llm_daily_free_cap"] > 0
 
 
 async def test_root_health_alias(seeded_db: None, client: httpx.AsyncClient) -> None:
@@ -58,6 +65,10 @@ async def test_health_reports_degraded_when_the_database_is_down(
     body = response.json()
     assert body["status"] == "degraded"
     assert body["db"] == "down"
+    # The judge-guidance fields survive an outage so evaluators can still see
+    # which model and daily cap the deployment runs.
+    assert body["llm_model"]
+    assert body["llm_daily_free_cap"] > 0
 
 
 async def test_unknown_restaurant_returns_the_error_envelope(

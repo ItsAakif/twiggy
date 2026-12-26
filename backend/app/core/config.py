@@ -93,6 +93,18 @@ class Settings(BaseSettings):
     # (source: live API response against the owner's key, 2026-12-23). The same check
     # confirmed that gemini-3.5-flash-lite supports tool calling, which the agent needs.
     llm_model: str = "gemini-3.5-flash-lite"
+    # Shown publicly via /health so an evaluator can plan a session against the
+    # provider's daily request cap instead of failing on a 429 mid-session.
+    # Measured on the owner's key: the free tier answered 429 RESOURCE_EXHAUSTED
+    # with quotaValue 500 (GenerateRequestsPerDayPerProjectPerModel-FreeTier) on
+    # 2026-12-25. This is a label from settings, not a live detection - update it
+    # when the provider, model or plan changes, and check the provider console
+    # for the exact remaining quota at judging time.
+    llm_daily_free_cap: int = 500
+    # Also shown via /health: which plan the deployed key is on. The owner sets
+    # this honestly ("free" while on the free tier, "paid" after an upgrade);
+    # the provider API does not expose the plan, so this is a label, not detection.
+    llm_key_plan: str = "free"
     # Zero for reproducible eval runs: tool choice and route choice must not wobble.
     llm_temperature: float = 0.0
     # Thinking budget for the gemini provider. None (the default) omits the field so
