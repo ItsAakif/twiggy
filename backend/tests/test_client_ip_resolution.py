@@ -184,3 +184,65 @@ async def test_limiter_keys_on_the_edge_header_through_the_real_app(
     monkeypatch.setattr(app.state.settings, "client_ip_header", "true-client-ip")
     request = make_request(PRIVATE_PEER, {"True-Client-IP": "203.0.113.9"}, app.state.settings)
     assert client_key(request) == "203.0.113.9"
+
+
+async def test_the_deployment_shape_keeps_one_bucket_per_edge_identity(
+    seeded_db: None,
+    app: FastAPI,
+    eval_limiter: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole chain: uvicorn proxy middleware, real endpoint, real limiter.
+
+    Why this composition and not three unit tests: each piece was correct on its own while the
+    deployment still leaked, because the middleware decides what request.client is, the app
+    decides whether to believe a header, and the limiter decides the bucket. This drives one
+    request through all three with a private platform-style peer, and asserts the two
+    properties the fix exists for: distinct edge identities get distinct budgets, and a
+    client-supplied X-Forwarded-For cannot move a caller into another identity's bucket.
+    """
+    monkeypatch.setattr(app.state.settings, "client_ip_header", "true-client-ip")
+    monkeypatch.setattr(eval_limiter, "limit", 1, raising=False)
+    middleware = ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1")
+    transport = httpx.ASGITransport(app=middleware, client=(PRIVATE_PEER, 61000))
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://twiggy.test") as http:
+        first = await http.post(TOKEN_URL, json={}, headers={"True-Client-IP": "198.51.100.1"})
+        second = await http.post(TOKEN_URL, json={}, headers={"True-Client-IP": "198.51.100.2"})
+        # Same edge identity, different spoofed forwarding chain: one bucket, so the retry is
+        # refused even though the caller changed the only header it controls.
+        repeat = await http.post(
+            TOKEN_URL,
+            json={},
+            headers={
+                "True-Client-IP": "198.51.100.1",
+                "X-Forwarded-For": "203.0.113.9, 203.0.113.10",
+            },
+        )
+
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert repeat.status_code == 429
+    assert repeat.json()["error"]["code"] == "rate_limited"
+
+
+async def test_the_deployment_shape_shares_one_bucket_without_the_edge_header(
+    seeded_db: None,
+    app: FastAPI,
+    eval_limiter: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no edge identity the fallback is the peer, which is one bucket, never a choice.
+
+    Why assert this: if the platform ever stops sending the overwritten header, the behaviour
+    must fail toward a single shared budget instead of handing the choice back to the caller.
+    """
+    monkeypatch.setattr(eval_limiter, "limit", 1, raising=False)
+    middleware = ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1")
+    transport = httpx.ASGITransport(app=middleware, client=(PRIVATE_PEER, 61001))
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://twiggy.test") as http:
+        first = await http.post(TOKEN_URL, json={}, headers={"X-Forwarded-For": "203.0.113.1"})
+        second = await http.post(TOKEN_URL, json={}, headers={"X-Forwarded-For": "203.0.113.2"})
+
+    assert first.status_code == 200
+    assert second.status_code == 429

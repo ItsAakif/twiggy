@@ -23,6 +23,48 @@ case "${DATABASE_URL:-}" in
 esac
 export DATABASE_URL
 
+# Why this guard exists: the bootstrap below waits for a database connection, and a URL with
+# an unsupported scheme would fail every connection attempt and then report "database refused
+# a connection", which sends the operator looking at the host, the password and the firewall
+# instead of at the one thing that is wrong. Rejecting it here names the rejected scheme when
+# there is one to name, names the accepted scheme, and stops before a single wait tick.
+# Why the token and never the URL: a connection string carries the password, so only the part
+# before "://" is ever considered. The delimiter is required first, because a value without it
+# is not a scheme at all: a bare "hunter2" pasted into DATABASE_URL would otherwise pass every
+# later check and be printed as if it were a scheme. Only then are the short-token and
+# character-set checks applied, so an unparseable value prints nothing. Why an empty value is
+# not rejected: an unset DATABASE_URL must still reach Settings, whose required-field error is
+# the clearer message for that mistake.
+case "${DATABASE_URL:-}" in
+    postgresql+psycopg://*) ;;
+    "")
+        # Left for Settings: the required-field error names the variable too.
+        ;;
+    *)
+        scheme=""
+        case "${DATABASE_URL}" in
+            *://*)
+                candidate="${DATABASE_URL%%://*}"
+                case "$candidate" in
+                    ""|*[!A-Za-z0-9+.-]*) ;;
+                    *)
+                        if [ "${#candidate}" -le 20 ]; then
+                            scheme="$candidate"
+                        fi
+                        ;;
+                esac
+                ;;
+        esac
+        detail=""
+        if [ -n "$scheme" ]; then
+            detail=" '$scheme'"
+        fi
+        echo "bootstrap: DATABASE_URL has an unsupported scheme${detail}; it must start with" \
+            "postgresql+psycopg:// and cannot be waited for, so the container is stopping" >&2
+        exit 1
+        ;;
+esac
+
 # Why forward arguments before bootstrapping: `docker run IMAGE python -m evals...` and any
 # other one-off must run what it was asked to run, not silently start the server (which is
 # what an entrypoint that ignores its arguments does). The command still sees the normalized

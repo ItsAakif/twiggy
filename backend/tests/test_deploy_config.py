@@ -17,6 +17,7 @@ import yaml
 from app.core.config import REQUIRED_DB_URL_PREFIX, PLACEHOLDER_JWT_SECRET, Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+NEWLINE = chr(10)
 DOCKERFILE = REPO_ROOT / "Dockerfile"
 ENTRYPOINT = REPO_ROOT / "backend" / "docker-entrypoint.sh"
 BLUEPRINT = REPO_ROOT / "render.yaml"
@@ -184,3 +185,120 @@ def test_runtime_pins_cover_uvicorn_and_its_linux_only_event_loop() -> None:
     }
     assert "uvicorn" in pins
     assert "uvloop" in pins
+
+
+def _guard_block() -> str:
+    """Extract the scheme guard case statement, which follows the rewrite verbatim.
+
+    Why the search is for an unindented "esac": the guard contains a nested case for the
+    scheme token, so a naive first match would cut the block in half.
+    """
+    text = ENTRYPOINT.read_text(encoding="utf-8")
+    marker = "# Why this guard exists"
+    start = text.index(marker)
+    case = text.index('case "${DATABASE_URL:-}" in', start)
+    end = text.index(NEWLINE + "esac", case) + len(NEWLINE + "esac")
+    return text[case:end]
+
+
+def _run_guard(tmp_path: Path, given: str, *, with_rewrite: bool = True) -> Any:
+    """Run the rewrite and guard blocks in a shell, exactly as the container runs them."""
+    parts = ["set -eu"]
+    if with_rewrite:
+        parts.append(_rewrite_block())
+    parts.append(_guard_block())
+    parts.append('printf "GUARD_PASSED:%s" "$DATABASE_URL"')
+    script = tmp_path / "guard.sh"
+    script.write_text("\n".join(parts) + "\n", encoding="utf-8")
+    return subprocess.run(
+        ["sh", str(script)],
+        env={"DATABASE_URL": given, "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_scheme_guard_rejects_an_unsupported_scheme_before_any_wait(
+    tmp_path: Path,
+) -> None:
+    """A wrong scheme must fail naming both schemes, not with a connection complaint.
+
+    Why: the bootstrap waits for a database before Settings ever validates the URL, so an
+    unsupported scheme used to surface as "database refused a connection" and sent the
+    operator looking at the host, the password and the firewall. The rejected token is named
+    so a typo is visible in one line, and the password never is, because a connection string
+    is not something to write into a log.
+    """
+    result = _run_guard(tmp_path, "mysql://user:pw@host/db")
+
+    assert result.returncode == 1
+    assert "unsupported scheme" in result.stderr
+    assert "'mysql'" in result.stderr
+    assert "postgresql+psycopg://" in result.stderr
+    assert "user:pw" not in result.stderr
+    assert "GUARD_PASSED" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "user:pw@host/db",
+        # Bare values are the case punctuation cannot save: they pass any character set and
+        # length test, so only requiring the delimiter keeps them out of the log.
+        "hunter2",
+        "password",
+        "averylongsinglewordpastedsintothedatabaseurl",
+    ],
+)
+def test_the_scheme_guard_never_echoes_a_value_without_a_scheme(
+    tmp_path: Path, given: str
+) -> None:
+    """A value with no "://" is not a URL, so nothing of it may reach the log.
+
+    Why: DATABASE_URL can hold the password, and the guard's own message is the one place a
+    rejected value is described. Printing it would leak the credential into the platform's log
+    stream, which is harder to withdraw than a failed deploy, and a bare value has no
+    diagnostic value to trade against that risk.
+    """
+    result = _run_guard(tmp_path, given)
+
+    assert result.returncode == 1
+    assert "unsupported scheme" in result.stderr
+    assert given not in result.stderr
+    assert "user:pw" not in result.stderr
+    assert "@host" not in result.stderr
+    # The message still tells the operator what to do instead.
+    assert "postgresql+psycopg://" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "postgresql+psycopg://user:pw@host:5432/db",
+        "postgresql://user:pw@host:5432/db",
+        "postgres://user:pw@host:5432/db",
+    ],
+)
+def test_the_scheme_guard_accepts_every_scheme_the_rewrite_supports(
+    tmp_path: Path, given: str
+) -> None:
+    """The guard must not reject a URL the rewrite has just made valid."""
+    result = _run_guard(tmp_path, given)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("GUARD_PASSED:postgresql+psycopg://")
+
+
+def test_the_scheme_guard_leaves_an_empty_url_to_settings(tmp_path: Path) -> None:
+    """An unset URL is Settings' required-field error, which names the variable itself."""
+    result = _run_guard(tmp_path, "")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "GUARD_PASSED:"
+
+
+def test_the_scheme_guard_runs_before_the_database_wait() -> None:
+    """Order is the whole point of the finding: the guard has to precede the wait loop."""
+    text = ENTRYPOINT.read_text(encoding="utf-8")
+    assert text.index("unsupported scheme") < text.index("wait_for_database")
