@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-/* Shell contract tests for the redesign foundation: the wordmark, the city
-   label, the nav callback, children placement, the actions slot, and the
-   mobile bottom nav that follows useMediaQuery. */
+/* Shell contract tests for the redesign topbar: the brand mark and wordmark,
+   the pill nav, the profile pills, the nav callback, children placement, the
+   actions slot, and the mobile bottom nav that follows useMediaQuery. */
 
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Shell, type View } from './Shell';
@@ -41,13 +41,27 @@ interface RenderOptions {
   city?: string | null;
   activeView?: View;
   onNavigate?: (view: View) => void;
+  profile?: { diet: string | null; city: string | null; budget: number | null } | null;
+  actions?: ReactNode;
 }
 
 function renderShell(options: RenderOptions = {}): void {
-  const { city = 'Delhi', activeView = 'chat', onNavigate = () => {} } = options;
+  const {
+    city = 'Delhi',
+    activeView = 'chat',
+    onNavigate = () => {},
+    profile,
+    actions,
+  } = options;
   act(() => {
     root.render(
-      <Shell city={city} activeView={activeView} onNavigate={onNavigate}>
+      <Shell
+        city={city}
+        activeView={activeView}
+        onNavigate={onNavigate}
+        profile={profile}
+        actions={actions}
+      >
         <p>child content</p>
       </Shell>,
     );
@@ -70,14 +84,36 @@ function click(element: Element): void {
   });
 }
 
+function pillTexts(): (string | null)[] {
+  return Array.from(container.querySelectorAll('.shell-pill')).map(
+    (pill) => pill.textContent,
+  );
+}
+
 describe('Shell header', () => {
-  it('renders the wordmark in the strong brand color', () => {
+  it('renders the logo mark and the wordmark in the strong brand color', () => {
     stubMatchMedia(false);
     renderShell();
-    const wordmark = container.querySelector('.shell-wordmark');
-    expect(wordmark).not.toBeNull();
-    expect(wordmark?.textContent).toContain('Twiggy');
-    expect(wordmark?.className).toContain('text-[var(--brand-strong)]');
+    const header = container.querySelector('header');
+    const mark = header?.querySelector('svg');
+    expect(mark).not.toBeNull();
+    expect(mark?.getAttribute('aria-label')).toBe('Twiggy');
+    expect(header?.querySelector('.brand-mark')).toBeNull();
+    const wordmark = Array.from(header?.querySelectorAll('span') ?? []).find(
+      (span) => span.textContent === 'Twiggy',
+    );
+    expect(wordmark).toBeDefined();
+    expect(wordmark?.getAttribute('style')).toContain('var(--brand-strong)');
+    expect(wordmark?.getAttribute('style')).not.toContain('#FC8019');
+    expect(wordmark?.parentElement?.className).toContain('text-xl');
+  });
+
+  it('shows the Genie accent only on the chat view', () => {
+    stubMatchMedia(false);
+    renderShell({ activeView: 'chat' });
+    expect(container.querySelector('header')?.textContent).toContain('Genie');
+    renderShell({ activeView: 'orders' });
+    expect(container.querySelector('header')?.textContent).not.toContain('Genie');
   });
 
   it('renders the city label when a city is provided', () => {
@@ -92,27 +128,25 @@ describe('Shell header', () => {
     expect(container.querySelector('.shell-city')).toBeNull();
   });
 
-  it('renders the actions slot inside the header context', () => {
+  it('renders the actions slot inside the header', () => {
     stubMatchMedia(false);
-    act(() => {
-      root.render(
-        <Shell
-          city="Delhi"
-          activeView="chat"
-          onNavigate={() => {}}
-          actions={<button type="button">Log out</button>}
-        >
-          <p>child content</p>
-        </Shell>,
-      );
-    });
-    expect(container.querySelector('.header-context')?.textContent).toContain(
-      'Log out',
-    );
+    renderShell({ actions: <button type="button">Log out</button> });
+    expect(container.querySelector('header')?.textContent).toContain('Log out');
   });
 });
 
 describe('Shell navigation', () => {
+  it('renders all four views as pill buttons in the header nav', () => {
+    stubMatchMedia(false);
+    renderShell();
+    expect(container.querySelector('header nav')).not.toBeNull();
+    for (const label of ['Chat', 'Browse', 'Orders', 'Profile']) {
+      const button = navButton(label);
+      expect(button.className).toContain('rounded-[var(--radius-full)]');
+      expect(button.className).toContain('min-h-11');
+    }
+  });
+
   it('marks the active view with aria-current', () => {
     stubMatchMedia(false);
     renderShell({ activeView: 'orders' });
@@ -135,11 +169,49 @@ describe('Shell navigation', () => {
   });
 });
 
+describe('Shell profile pills', () => {
+  it('renders diet, city, and budget pills for a complete profile', () => {
+    stubMatchMedia(false);
+    renderShell({ profile: { diet: 'veg', city: 'Delhi', budget: 500 } });
+    expect(pillTexts()).toEqual(['Veg', 'Delhi', '₹500']);
+    expect(container.querySelector('.shell-city')).toBeNull();
+  });
+
+  it('renders no pills when the profile is null and keeps the city label', () => {
+    stubMatchMedia(false);
+    renderShell({ profile: null, city: 'Delhi' });
+    expect(container.querySelectorAll('.shell-pill')).toHaveLength(0);
+    expect(container.querySelector('.shell-city')?.textContent).toBe('Delhi');
+  });
+
+  it('renders only the available pills for a partial profile', () => {
+    stubMatchMedia(false);
+    renderShell({ profile: { diet: null, city: 'Mumbai', budget: null } });
+    expect(pillTexts()).toEqual(['Mumbai']);
+    const header = container.querySelector('header');
+    expect(header?.textContent).not.toContain('null');
+    expect(header?.textContent).not.toContain('undefined');
+  });
+
+  it('renders no pills container when every profile field is null', () => {
+    stubMatchMedia(false);
+    renderShell({ profile: { diet: null, city: null, budget: null } });
+    expect(container.querySelector('.shell-pills')).toBeNull();
+    expect(container.querySelector('.shell-city')).toBeNull();
+  });
+
+  it('renders a zero budget as a pill instead of dropping it', () => {
+    stubMatchMedia(false);
+    renderShell({ profile: { diet: null, city: null, budget: 0 } });
+    expect(pillTexts()).toEqual(['₹0']);
+  });
+});
+
 describe('Shell responsive nav', () => {
   it('renders the top nav on desktop and no bottom nav', () => {
     stubMatchMedia(false);
     renderShell();
-    expect(container.querySelector('.app-header .nav')).not.toBeNull();
+    expect(container.querySelector('header nav')).not.toBeNull();
     expect(container.querySelector('.bottom-nav')).toBeNull();
   });
 
@@ -148,8 +220,39 @@ describe('Shell responsive nav', () => {
     const visited: View[] = [];
     renderShell({ onNavigate: (view) => visited.push(view) });
     expect(container.querySelector('.bottom-nav')).not.toBeNull();
-    expect(container.querySelector('.app-header .nav')).toBeNull();
+    expect(container.querySelector('header nav')).toBeNull();
     click(navButton('Profile'));
     expect(visited).toEqual(['profile']);
+  });
+
+  it('keeps four destinations with aria-current and 44px targets on mobile', () => {
+    stubMatchMedia(true);
+    renderShell({ activeView: 'browse' });
+    expect(container.querySelector('.bottom-nav')).not.toBeNull();
+    for (const label of ['Chat', 'Browse', 'Orders', 'Profile']) {
+      expect(navButton(label).className).toContain('min-h-11');
+    }
+    expect(navButton('Browse').getAttribute('aria-current')).toBe('page');
+    expect(navButton('Chat').getAttribute('aria-current')).toBeNull();
+  });
+
+  it('collapses the header to the mark and the actions on mobile', () => {
+    stubMatchMedia(true);
+    renderShell({
+      profile: { diet: 'veg', city: 'Delhi', budget: 500 },
+      actions: <button type="button">Log out</button>,
+    });
+    const header = container.querySelector('header');
+    expect(header?.querySelector('svg')).not.toBeNull();
+    expect(header?.textContent).not.toContain('Twiggy');
+    expect(header?.textContent).not.toContain('Veg');
+    expect(header?.querySelector('.shell-pills')).toBeNull();
+    expect(header?.textContent).toContain('Log out');
+  });
+
+  it('hides the city label on mobile', () => {
+    stubMatchMedia(true);
+    renderShell({ city: 'Delhi' });
+    expect(container.querySelector('.shell-city')).toBeNull();
   });
 });

@@ -15,7 +15,6 @@ import { ChatView } from './views/ChatView';
 import { MenuView } from './views/MenuView';
 import { OrdersView } from './views/OrdersView';
 import { ProfileView } from './views/ProfileView';
-import { dietLabel } from './utils/format';
 import { formatInr } from './utils/money';
 
 function CartBar({ onOpen }: { onOpen: () => void }) {
@@ -57,9 +56,13 @@ function AuthenticatedApp() {
       city={profile.city}
       activeView={view}
       onNavigate={setView}
+      profile={{
+        diet: profile.diet,
+        city: profile.city,
+        budget: profile.default_budget_inr,
+      }}
       actions={
         <>
-          <span className="hint">{dietLabel(profile.diet)}</span>
           <button
             type="button"
             className="btn btn-secondary btn-small cart-toggle"

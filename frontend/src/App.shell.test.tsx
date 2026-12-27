@@ -74,12 +74,27 @@ async function renderApp(): Promise<void> {
 }
 
 describe('authenticated app shell', () => {
-  it('renders the redesign wordmark and the profile city', async () => {
+  it('renders the brand header and the profile pills', async () => {
     await renderApp();
-    const wordmark = container.querySelector('.shell-wordmark');
-    expect(wordmark?.textContent).toContain('Twiggy');
-    expect(wordmark?.className).toContain('text-[var(--brand-strong)]');
-    expect(container.querySelector('.shell-city')?.textContent).toBe('Delhi');
+    const header = container.querySelector('header');
+    expect(header?.querySelector('svg')).not.toBeNull();
+    const wordmark = Array.from(header?.querySelectorAll('span') ?? []).find(
+      (span) => span.textContent === 'Twiggy',
+    );
+    expect(wordmark).toBeDefined();
+    expect(wordmark?.getAttribute('style')).toContain('var(--brand-strong)');
+    // PROFILE has diet veg, city Delhi, and a null budget: two pills, no
+    // budget pill, and no literal null text anywhere in the header. The diet
+    // pill is the single source now that the actions-slot hint span is gone;
+    // the cart toggle and Log out stay in the slot.
+    const headerText = header?.textContent ?? '';
+    expect(headerText.split('Veg').length - 1).toBe(1);
+    expect(header?.querySelector('span.hint')).toBeNull();
+    expect(headerText).toContain('Delhi');
+    expect(headerText).not.toContain('₹');
+    expect(headerText).not.toContain('null');
+    expect(headerText).toContain('Cart');
+    expect(headerText).toContain('Log out');
   });
 
   it('still switches views from the nav', async () => {
@@ -95,14 +110,17 @@ describe('authenticated app shell', () => {
     expect(container.textContent).toContain('Browse restaurants');
   });
 
-  it('keeps legacy classes working alongside foundation utilities', async () => {
+  it('keeps the App actions slot working alongside the new pill nav', async () => {
     // The utility-pipeline and preflight pin lives on foundation-owned markup
     // (the Shell frame), not on AuthView, so slice A can rewrite the auth
-    // screen without breaking a foundation test.
+    // screen without breaking a foundation test. The header nav is now pill
+    // styled with Tailwind utilities; the App actions slot keeps its legacy
+    // classes because App.tsx still owns that markup.
     await renderApp();
     const html = container.innerHTML;
-    expect(html).toContain('nav-button');
     expect(html).toContain('btn btn-secondary');
-    expect(html).toContain('text-[var(--brand-strong)]');
+    expect(html).toContain('rounded-[var(--radius-full)]');
+    expect(html).toContain('aria-current="page"');
+    expect(html).toContain('var(--brand-strong)');
   });
 });
