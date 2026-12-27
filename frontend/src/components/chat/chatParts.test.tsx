@@ -1,8 +1,22 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+/* ConfirmCard and OrderPlacedCard pins. The static-markup tests pin the bill
+   order, the over-2000 acknowledge gate, the tracking-link sanitization and
+   the live status line. The restyle in this increment renamed the place
+   button to "Yes, place order" and replaced "Cancel checkout" (which sent
+   "no") with "Change something" (which sends the change message "change
+   something", an edit that never places an order); the string assertions below
+   were updated deliberately in the same increment, and the jsdom click tests
+   pin the exact sent text. */
+
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { OrderPlacedEvent, OrderStatusEvent } from '../../types';
 import type { ConfirmState } from '../../state/chatReducer';
 import { ConfirmCard, OrderPlacedCard } from './chatParts';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function confirmFixture(overrides: Partial<ConfirmState> = {}): ConfirmState {
   return {
@@ -64,14 +78,14 @@ describe('ConfirmCard second-confirmation gate', () => {
       confirmFixture({ over_2000: true, requires_ack: true, total_inr: 3430, subtotal_inr: 3430, acknowledged: false }),
     );
     expect(html).toContain('Confirm amount');
-    expect(html).not.toContain('Place order');
+    expect(html).not.toContain('Yes, place order');
   });
 
   it('shows the place-order action once the amount is acknowledged', () => {
     const html = renderConfirm(
       confirmFixture({ over_2000: true, requires_ack: true, total_inr: 3430, subtotal_inr: 3430, acknowledged: true }),
     );
-    expect(html).toContain('Place order');
+    expect(html).toContain('Yes, place order');
   });
 
   it('keys the gate off requires_ack alone, not the over_2000 flag', () => {
@@ -79,14 +93,14 @@ describe('ConfirmCard second-confirmation gate', () => {
     // gate must follow requires_ack; an over_2000 flag without requires_ack does
     // not block the place action.
     const html = renderConfirm(confirmFixture({ over_2000: true, requires_ack: false, acknowledged: false }));
-    expect(html).toContain('Place order');
+    expect(html).toContain('Yes, place order');
     expect(html).not.toContain('Confirm amount');
   });
 
   it('always renders the full bill before any place action', () => {
     const html = renderConfirm(confirmFixture({ requires_ack: false }));
     const billIndex = html.indexOf('Item total');
-    const placeIndex = html.indexOf('Place order');
+    const placeIndex = html.indexOf('Yes, place order');
     expect(billIndex).toBeGreaterThan(-1);
     expect(placeIndex).toBeGreaterThan(billIndex);
     expect(html).toContain('All amounts in INR');
@@ -191,5 +205,161 @@ describe('OrderPlacedCard live tracking line', () => {
     expect(html).toContain('Cancelled');
     expect(html).not.toContain('>Placed<');
     expect(html).not.toContain('>Status<');
+  });
+});
+
+describe('ConfirmCard restyled actions (click behavior)', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  async function renderCard(
+    confirm: ConfirmState,
+    onSend: (text: string) => void,
+    onAcknowledge: () => void = () => {},
+  ): Promise<void> {
+    await act(async () => {
+      root.render(
+        <ConfirmCard
+          confirm={confirm}
+          disabled={false}
+          onSend={onSend}
+          onAcknowledge={onAcknowledge}
+        />,
+      );
+    });
+  }
+
+  function buttonWithText(text: string): HTMLButtonElement | undefined {
+    return Array.from(container.querySelectorAll('button')).find(
+      (candidate) => candidate.textContent === text,
+    );
+  }
+
+  it('sends exactly "yes" from the place-order button', async () => {
+    const onSend = vi.fn();
+    await renderCard(confirmFixture(), onSend);
+    const button = buttonWithText('Yes, place order');
+    if (!button) {
+      throw new Error('missing place-order button');
+    }
+    await act(async () => {
+      button.click();
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledWith('yes');
+  });
+
+  it('sends the change message, never "yes", from the change button', async () => {
+    const onSend = vi.fn();
+    await renderCard(confirmFixture(), onSend);
+    const button = buttonWithText('Change something');
+    if (!button) {
+      throw new Error('missing change button');
+    }
+    await act(async () => {
+      button.click();
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledWith('change something');
+    expect(onSend).not.toHaveBeenCalledWith('yes');
+  });
+
+  it('keeps the over-2000 gate: no place button until the amount is acknowledged', async () => {
+    const onSend = vi.fn();
+    const onAcknowledge = vi.fn();
+    await renderCard(
+      confirmFixture({
+        over_2000: true,
+        requires_ack: true,
+        total_inr: 3430,
+        subtotal_inr: 3430,
+      }),
+      onSend,
+      onAcknowledge,
+    );
+    expect(buttonWithText('Yes, place order')).toBeUndefined();
+    const acknowledge = buttonWithText('Confirm amount, ₹3,430');
+    if (!acknowledge) {
+      throw new Error('missing acknowledge button');
+    }
+    await act(async () => {
+      acknowledge.click();
+    });
+    expect(onAcknowledge).toHaveBeenCalledTimes(1);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('ConfirmCard check badges', () => {
+  it('renders the diet badge from the item veg types', () => {
+    const veg = renderConfirm(confirmFixture());
+    expect(veg).toContain('>Veg<');
+    const egg = renderConfirm(
+      confirmFixture({
+        items: [
+          {
+            dish_id: 'D0001',
+            name: 'Egg Dosa',
+            veg_type: 'egg',
+            jain_friendly: false,
+            allergens: ['egg'],
+            quantity: 1,
+            unit_price_inr: 100,
+            line_total_inr: 100,
+          },
+        ],
+      }),
+    );
+    expect(egg).toContain('Veg + egg');
+    const nonveg = renderConfirm(
+      confirmFixture({
+        items: [
+          {
+            dish_id: 'D0002',
+            name: 'Chicken Biryani',
+            veg_type: 'nonveg',
+            jain_friendly: false,
+            allergens: [],
+            quantity: 1,
+            unit_price_inr: 300,
+            line_total_inr: 300,
+          },
+        ],
+      }),
+    );
+    expect(nonveg).toContain('Non-veg');
+  });
+
+  it('renders the budget badge from the over_2000 flag', () => {
+    expect(renderConfirm(confirmFixture())).toContain('Within ₹2,000');
+    expect(
+      renderConfirm(confirmFixture({ over_2000: true, requires_ack: true })),
+    ).toContain('Over ₹2,000');
+  });
+
+  it('renders the restaurant name and the ETA badge in the header', () => {
+    const html = renderConfirm(confirmFixture());
+    expect(html).toContain('Meghana Foods');
+    expect(html).toContain('ETA 30 min');
+  });
+});
+
+describe('OrderPlacedCard mascot', () => {
+  it('renders the celebrating mascot with an accessible name', () => {
+    const html = renderToStaticMarkup(
+      <OrderPlacedCard order={PLACED} onViewOrders={() => {}} />,
+    );
+    expect(html).toContain('Genie celebrating');
   });
 });

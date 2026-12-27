@@ -263,3 +263,108 @@ describe('ChatView suggestion chips', () => {
     expect(bodies[0].session_id).toBe(bodies[1].session_id);
   });
 });
+
+describe('ChatView avatars', () => {
+  it('renders the mascot avatar on agent messages and an initial on user messages', async () => {
+    streamMock.mockImplementation(async ({ onEvent }) => {
+      plainStream(onEvent, 'Hello from genie');
+    });
+    await renderView();
+    await sendTyped('hello');
+    const userRow = container.querySelector('.justify-end');
+    const agentRow = container.querySelector('.justify-start');
+    expect(agentRow?.querySelector('svg')).not.toBeNull();
+    expect(userRow?.querySelector('svg')).toBeNull();
+    // No profile in this test, so the user avatar falls back to the You initial.
+    expect(userRow?.querySelector('span.rounded-full')?.textContent).toBe('Y');
+  });
+});
+
+describe('ChatView flagship send-path parity', () => {
+  // Remounts the whole provider tree so each path starts from a fresh session,
+  // the same initial state a real first visit has.
+  async function remountView(): Promise<void> {
+    act(() => root.unmount());
+    container.remove();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await renderView();
+  }
+
+  function buttonContaining(text: string): HTMLButtonElement {
+    const button = Array.from(container.querySelectorAll('button')).find(
+      (candidate) => candidate.textContent?.includes(text),
+    );
+    if (!button) {
+      throw new Error(`missing button containing ${text}`);
+    }
+    return button;
+  }
+
+  it('sends identical request bodies from a card, a chip, and typing', async () => {
+    const bodies: { message: string; session_id?: string }[] = [];
+    streamMock.mockImplementation(async (options) => {
+      bodies.push({
+        message: options.body.message,
+        session_id: options.body.session_id,
+      });
+      plainStream(options.onEvent, 'Got it.');
+    });
+
+    // Path 1: click the surprise suggestion card in the greeting hero.
+    await renderView();
+    await act(async () => {
+      buttonContaining('Surprise me').click();
+    });
+    expect(bodies).toHaveLength(1);
+
+    // Path 2: click the surprise me quick chip, fresh session.
+    await remountView();
+    await act(async () => {
+      buttonWithText('surprise me').click();
+    });
+    expect(bodies).toHaveLength(2);
+
+    // Path 3: type the exact same string, fresh session.
+    await remountView();
+    await sendTyped('surprise me');
+    expect(bodies).toHaveLength(3);
+
+    for (const body of bodies) {
+      expect(body.message).toBe('surprise me');
+    }
+    expect(bodies[0].session_id).toBe(bodies[1].session_id);
+    expect(bodies[1].session_id).toBe(bodies[2].session_id);
+  });
+});
+
+describe('ChatView new chat', () => {
+  it('clears the transcript and starts a fresh session on the next send', async () => {
+    const bodies: { message: string; session_id?: string }[] = [];
+    streamMock.mockImplementation(async (options) => {
+      bodies.push({
+        message: options.body.message,
+        session_id: options.body.session_id,
+      });
+      plainStream(options.onEvent, 'Got it.');
+    });
+    await renderView();
+    await sendTyped('hello');
+    expect(bodies[0].session_id).toBeUndefined();
+    expect(container.textContent).toContain('Got it.');
+
+    await act(async () => {
+      buttonWithText('New chat').click();
+    });
+    // The transcript is cleared and the greeting hero is back.
+    expect(container.textContent).toContain('What are you hungry for?');
+    expect(container.textContent).not.toContain('Got it.');
+
+    await sendTyped('hello again');
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].message).toBe('hello again');
+    // A fresh session: no session_id is sent, exactly like the first send.
+    expect(bodies[1].session_id).toBeUndefined();
+  });
+});

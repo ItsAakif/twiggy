@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { CartPanel } from './components/CartPanel';
+import { ChatSidePanel } from './components/chat/ChatSidePanel';
 import { Shell, type View } from './components/Shell';
 import { Button } from './components/ui';
 import { AuthProvider, useAuth } from './state/auth';
@@ -95,14 +96,29 @@ function AuthenticatedApp() {
           {view === 'profile' ? <ProfileView /> : null}
         </main>
 
-        <CartPanel
-          open={cartOpen}
-          onClose={() => setCartOpen(false)}
-          onViewOrders={() => {
-            setView('orders');
-            setCartOpen(false);
-          }}
-        />
+        {/* The chat view carries the flagship tabbed right panel (Cart and
+            Orders); the other views keep the plain cart panel. The panel must
+            live here, not inside ChatView, because this grid owns the right
+            column and the cart panel would otherwise render beside it. */}
+        {view === 'chat' ? (
+          <ChatSidePanel
+            open={cartOpen}
+            onClose={() => setCartOpen(false)}
+            onViewOrders={() => {
+              setView('orders');
+              setCartOpen(false);
+            }}
+          />
+        ) : (
+          <CartPanel
+            open={cartOpen}
+            onClose={() => setCartOpen(false)}
+            onViewOrders={() => {
+              setView('orders');
+              setCartOpen(false);
+            }}
+          />
+        )}
       </div>
 
       <CartBar onOpen={() => setCartOpen(true)} />

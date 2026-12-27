@@ -1,12 +1,12 @@
 // Chat stream pieces for the redesign: the clarify question chips, the
 // confirmation card with the full bill and the over-limit second confirmation,
-// the order placed card with live tracking, the stream error note and the chat
-// input. Message bubbles, the streaming indicator and the tool trace live in
-// their own components (MessageBubble, StreamingDots, TracePanel). Every prop,
-// callback, conditional and text here is behavior-pinned by chatParts.test.tsx,
-// which must keep passing unmodified; only the styling changed.
+// the order placed card with live tracking, and the stream error note. Message
+// bubbles, the streaming indicator, the tool trace, the message list and the
+// chat input live in their own components (MessageBubble, StreamingDots,
+// TraceTimeline, MessageList, ChatInput). Every prop, callback, conditional and
+// text here is behavior-pinned by chatParts.test.tsx; styling changes must
+// keep those pins green or update them deliberately in the same increment.
 
-import { useState } from 'react';
 import type { ClarifyEvent, OrderPlacedEvent, OrderStatusEvent } from '../../types';
 import type { ConfirmState } from '../../state/chatReducer';
 import {
@@ -18,7 +18,8 @@ import {
 } from '../../utils/format';
 import { billRows, formatInr } from '../../utils/money';
 import { BillRows } from '../BillRows';
-import { Button, Input } from '../primitives';
+import { Mascot } from '../brand';
+import { Badge, Button } from '../primitives';
 import { cn } from '../primitives/utils';
 
 const CARD_CLASS = cn(
@@ -78,17 +79,39 @@ export function ConfirmCard({
   // when the total is over the confirmation limit.
   const rows = billRows(confirm);
   const needsSecondAck = confirm.requires_ack && !confirm.acknowledged;
+  // Check badges derive only from fields the confirm event already carries:
+  // the diet badge from the item veg types, the budget badge from over_2000
+  // (the field name defines the 2000 threshold; no threshold field exists in
+  // the frozen event). Nothing is invented.
+  const hasNonveg = confirm.items.some((item) => item.veg_type === 'nonveg');
+  const hasEgg = confirm.items.some((item) => item.veg_type === 'egg');
+  const dietBadge = hasNonveg
+    ? { tone: 'nonveg' as const, label: 'Non-veg' }
+    : hasEgg
+      ? { tone: 'warn' as const, label: 'Veg + egg' }
+      : { tone: 'veg' as const, label: 'Veg' };
 
   return (
     <section aria-label="Order confirmation" className={CARD_CLASS}>
-      <h3 className="text-base font-bold">Confirm your order</h3>
-      {confirm.restaurant_name ? (
-        <p className="text-sm text-[var(--text-muted)]">{confirm.restaurant_name}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-base font-bold">
+          {confirm.restaurant_name ?? 'Confirm your order'}
+        </h3>
+        <Badge tone="info">ETA {formatEta(confirm.eta_minutes)}</Badge>
+      </div>
+      {confirm.items.length > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          <Badge tone={dietBadge.tone}>{dietBadge.label}</Badge>
+          <Badge tone={confirm.over_2000 ? 'warn' : 'success'}>
+            {confirm.over_2000
+              ? `Over ${formatInr(2000)}`
+              : `Within ${formatInr(2000)}`}
+          </Badge>
+        </div>
       ) : null}
       <BillRows rows={rows} currency={confirm.currency} />
       <p className={HINT_CLASS}>
-        ETA {formatEta(confirm.eta_minutes)}. This confirmation expires at{' '}
-        {formatClock(confirm.expires_at)}.
+        This confirmation expires at {formatClock(confirm.expires_at)}.
       </p>
       {confirm.warnings.map((warning, index) => (
         <p key={index} className="text-sm text-[var(--color-allergen)]">
@@ -135,11 +158,18 @@ export function ConfirmCard({
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
+          {/* Only the bare "yes" places the order; the change button sends an
+              edit message, which the backend routes to a re-preview and never
+              to a placement. */}
           <Button variant="primary" disabled={disabled} onClick={() => onSend('yes')}>
-            Place order, {formatInr(confirm.total_inr)}
+            Yes, place order
           </Button>
-          <Button variant="secondary" disabled={disabled} onClick={() => onSend('no')}>
-            Cancel checkout
+          <Button
+            variant="secondary"
+            disabled={disabled}
+            onClick={() => onSend('change something')}
+          >
+            Change something
           </Button>
         </div>
       )}
@@ -169,29 +199,32 @@ export function OrderPlacedCard({
       aria-label="Order placed"
       className={cn(CARD_CLASS, 'border-[var(--color-accent)]')}
     >
-      <h3 className="flex items-center gap-2 text-base font-bold">
-        <span className="inline-flex text-[var(--color-accent)]" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 18 18">
-            <circle
-              cx="9"
-              cy="9"
-              r="8"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-            />
-            <path
-              d="M5.5 9.2 L8 11.5 L12.5 6.5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </span>
-        Order placed
-      </h3>
+      <div className="flex items-center gap-3">
+        <Mascot expression="celebrating" size={64} title="Genie celebrating" />
+        <h3 className="flex items-center gap-2 text-base font-bold">
+          <span className="inline-flex text-[var(--color-accent)]" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 18 18">
+              <circle
+                cx="9"
+                cy="9"
+                r="8"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+              />
+              <path
+                d="M5.5 9.2 L8 11.5 L12.5 6.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </span>
+          Order placed
+        </h3>
+      </div>
       <p className="text-sm">{order.restaurant_name}</p>
       <dl className="m-0 flex flex-col gap-1">
         <div className="flex justify-between gap-2">
@@ -270,52 +303,5 @@ export function StreamErrorNote({ message }: { message: string }) {
     >
       {message}
     </p>
-  );
-}
-
-export function ChatInput({
-  disabled,
-  hint,
-  onSend,
-}: {
-  disabled: boolean;
-  hint: string;
-  onSend: (text: string) => void;
-}) {
-  const [text, setText] = useState('');
-
-  function submit(): void {
-    const value = text.trim();
-    if (!value || disabled) {
-      return;
-    }
-    onSend(value);
-    setText('');
-  }
-
-  return (
-    <form
-      className="flex items-center gap-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        submit();
-      }}
-    >
-      <label className="sr-only" htmlFor="chat-message">
-        Message Genie
-      </label>
-      <Input
-        id="chat-message"
-        className="flex-1"
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        placeholder={hint}
-        disabled={disabled}
-        autoComplete="off"
-      />
-      <Button type="submit" variant="primary" disabled={disabled || text.trim() === ''}>
-        Send message
-      </Button>
-    </form>
   );
 }

@@ -5,6 +5,10 @@
 // cart edit clears the preview because the server binds the confirmation to
 // the cart hash. Above the confirmation threshold the place button stays
 // behind a distinct second confirmation state, mirroring the chat flow.
+//
+// The panel body is exported as CartPanelContent so the chat side panel can
+// render the same cart content inside its Cart tab. CartPanel itself keeps
+// the responsive sheet or column frame, the header and the close behavior.
 
 import { useEffect, useState } from 'react';
 import { ordersApi } from '../api/endpoints';
@@ -20,15 +24,7 @@ import { QuantityStepper } from './menu/QuantityStepper';
 import { Badge, Button, Card } from './primitives';
 import { cn } from './primitives/utils';
 
-export function CartPanel({
-  open,
-  onClose,
-  onViewOrders,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onViewOrders: () => void;
-}) {
+export function CartPanelContent({ onViewOrders }: { onViewOrders: () => void }) {
   const { cart, loading, error, refresh, setQuantity, removeItem, clear } = useCart();
   const [preview, setPreview] = useState<ConfirmationView | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
@@ -36,10 +32,6 @@ export function CartPanel({
   const [placedOrder, setPlacedOrder] = useState<OrderView | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyLine, setBusyLine] = useState<string | null>(null);
-  // Below lg the panel is an off-screen drawer or sheet while closed; inert
-  // keeps its controls out of the tab order. On desktop it is always live.
-  const belowLg = useMediaQuery('(max-width: 1023px)');
-  const panelHidden = belowLg && !open;
 
   const cartVersion = cart?.version ?? 0;
   // A cart change invalidates the minted confirmation server-side (hash change),
@@ -48,20 +40,6 @@ export function CartPanel({
     setPreview(null);
     setAcknowledged(false);
   }, [cartVersion]);
-
-  // Escape closes the sheet below lg, matching the hand-rolled filter sheet.
-  useEffect(() => {
-    if (!open || !belowLg) {
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, belowLg, onClose]);
 
   async function onReview(): Promise<void> {
     setActionError(null);
@@ -108,38 +86,7 @@ export function CartPanel({
   const needsSecondAck = preview !== null && preview.over_2000 && !acknowledged;
 
   return (
-    <aside
-      className={cn(
-        [
-          'fixed bottom-0 left-0 right-0 z-20 flex max-h-[75vh] flex-col gap-3',
-          'overflow-y-auto rounded-t-[var(--radius-xl)] p-4 pb-20',
-          'border-t border-[var(--color-border-control)] bg-[var(--surface)]',
-          'shadow-[var(--shadow-2)] transition-transform duration-200 ease-out',
-        ].join(' '),
-        [
-          'md:bottom-0 md:left-auto md:right-0 md:top-14 md:w-[min(380px,92vw)]',
-          'md:max-h-none md:rounded-t-none md:border-l md:border-t-0 md:pb-4',
-        ].join(' '),
-        [
-          'lg:sticky lg:top-14 lg:max-h-[calc(100vh-3.5rem)] lg:w-auto',
-          'lg:translate-x-0 lg:translate-y-0 lg:rounded-none lg:border-l',
-          'lg:border-[var(--color-border)] lg:pb-4 lg:shadow-none',
-        ].join(' '),
-        open
-          ? 'translate-y-0 md:translate-x-0'
-          : 'translate-y-full md:translate-y-0 md:translate-x-full',
-      )}
-      aria-label="Cart"
-      aria-hidden={panelHidden}
-      inert={panelHidden}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold text-[var(--text)]">Your cart</h2>
-        <Button variant="ghost" size="sm" className="lg:hidden" onClick={onClose}>
-          Close cart
-        </Button>
-      </div>
-
+    <>
       {loading && !cart ? (
         <p className="text-sm text-[var(--text-muted)]">Loading cart...</p>
       ) : null}
@@ -358,6 +305,72 @@ export function CartPanel({
           </p>
         </div>
       ) : null}
+    </>
+  );
+}
+
+export function CartPanel({
+  open,
+  onClose,
+  onViewOrders,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onViewOrders: () => void;
+}) {
+  // Below lg the panel is an off-screen drawer or sheet while closed; inert
+  // keeps its controls out of the tab order. On desktop it is always live.
+  const belowLg = useMediaQuery('(max-width: 1023px)');
+  const panelHidden = belowLg && !open;
+
+  // Escape closes the sheet below lg, matching the hand-rolled filter sheet.
+  useEffect(() => {
+    if (!open || !belowLg) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, belowLg, onClose]);
+
+  return (
+    <aside
+      className={cn(
+        [
+          'fixed bottom-0 left-0 right-0 z-20 flex max-h-[75vh] flex-col gap-3',
+          'overflow-y-auto rounded-t-[var(--radius-xl)] p-4 pb-20',
+          'border-t border-[var(--color-border-control)] bg-[var(--surface)]',
+          'shadow-[var(--shadow-2)] transition-transform duration-200 ease-out',
+        ].join(' '),
+        [
+          'md:bottom-0 md:left-auto md:right-0 md:top-14 md:w-[min(380px,92vw)]',
+          'md:max-h-none md:rounded-t-none md:border-l md:border-t-0 md:pb-4',
+        ].join(' '),
+        [
+          'lg:sticky lg:top-14 lg:max-h-[calc(100vh-3.5rem)] lg:w-auto',
+          'lg:translate-x-0 lg:translate-y-0 lg:rounded-none lg:border-l',
+          'lg:border-[var(--color-border)] lg:pb-4 lg:shadow-none',
+        ].join(' '),
+        open
+          ? 'translate-y-0 md:translate-x-0'
+          : 'translate-y-full md:translate-y-0 md:translate-x-full',
+      )}
+      aria-label="Cart"
+      aria-hidden={panelHidden}
+      inert={panelHidden}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold text-[var(--text)]">Your cart</h2>
+        <Button variant="ghost" size="sm" className="lg:hidden" onClick={onClose}>
+          Close cart
+        </Button>
+      </div>
+
+      <CartPanelContent onViewOrders={onViewOrders} />
     </aside>
   );
 }

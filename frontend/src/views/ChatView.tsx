@@ -1,25 +1,31 @@
-// The Genie chat view (G1), restyled on the redesign primitives. Pure consumer
-// of the ChatProvider: streaming deltas rendered incrementally, the tool trace,
-// clarify chips, the confirmation card with the full bill, the over-limit second
-// confirmation, suggestion chips under the latest agent choice question, and
-// run.end driving whether the input is enabled. All session state lives in the
-// provider, so switching views and coming back keeps the conversation and the
-// server session. Legacy chat classes are dropped: unlayered app.css rules
-// would beat the Tailwind utilities.
+// The Genie chat view, the flagship experience: a time-of-day greeting hero
+// with the mascot, suggestion cards and quick chips when the conversation is
+// empty; the message list with avatars, the tool-trace timeline, clarify
+// chips, the confirmation card with the full bill, the over-limit second
+// confirmation, and the order placed card once a conversation is running; and
+// the anchored input bar at the bottom of the column. A New chat button
+// resets the transcript client-side through the provider's existing resetChat,
+// so the next send starts a fresh server session. Pure consumer of the
+// ChatProvider: all session state lives there, so switching views and coming
+// back keeps the conversation and the server session. Every hero card, chip
+// and button sends through the same send function, byte-identical to typing
+// the text. Legacy chat classes are dropped: unlayered app.css rules would
+// beat the Tailwind utilities.
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  ChatInput,
   ClarifyCard,
   ConfirmCard,
   OrderPlacedCard,
   StreamErrorNote,
 } from '../components/chat/chatParts';
-import { MessageBubble } from '../components/chat/MessageBubble';
-import { StreamingDots } from '../components/chat/StreamingDots';
-import { SuggestionChips } from '../components/chat/SuggestionChips';
-import { TracePanel } from '../components/chat/TracePanel';
-import { FadeIn } from '../components/Motion';
+import { ChatInput } from '../components/chat/ChatInput';
+import { GreetingHero } from '../components/chat/GreetingHero';
+import { MessageList } from '../components/chat/MessageList';
+import { buildSuggestions } from '../components/chat/suggestions';
+import { TraceTimeline } from '../components/chat/TraceTimeline';
+import { Button } from '../components/primitives';
+import { useAuth } from '../state/auth';
 import { useChat } from '../state/chat';
 
 function inputHint(streaming: boolean, finishReason: string | null): string {
@@ -39,12 +45,14 @@ function inputHint(streaming: boolean, finishReason: string | null): string {
     case 'error':
       return 'Try your request again';
     default:
-      return 'Ask Genie for something to eat';
+      return 'Ask Genie to order...';
   }
 }
 
 export function ChatView({ onViewOrders }: { onViewOrders: () => void }) {
-  const { state, send, acknowledgeConfirm } = useChat();
+  const { state, send, acknowledgeConfirm, resetChat } = useChat();
+  const { profile } = useAuth();
+  const [draft, setDraft] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -63,51 +71,52 @@ export function ChatView({ onViewOrders }: { onViewOrders: () => void }) {
   ]);
 
   const streaming = state.streaming;
-  // Chips belong to the latest agent message only; a user send clears them in
-  // the reducer, so they can never sit under an older message.
-  const lastGenieId =
-    [...state.messages].reverse().find((message) => message.role === 'genie')?.id ?? null;
+  const isEmpty = state.messages.length === 0 && !streaming;
+  const suggestions = buildSuggestions(
+    profile?.diet ?? null,
+    profile?.default_budget_inr ?? null,
+  );
 
   return (
     <section
       aria-label="Chat with Genie"
       className="mx-auto flex max-w-[720px] flex-col gap-3"
     >
+      {isEmpty ? null : (
+        <div className="flex">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto"
+            disabled={streaming}
+            onClick={resetChat}
+          >
+            New chat
+          </Button>
+        </div>
+      )}
+
       <div
         ref={scrollRef}
         className="flex max-h-[calc(100vh-300px)] min-h-[240px] flex-col gap-3 overflow-y-auto p-1"
       >
-        {state.messages.length === 0 && !streaming ? (
-          <p
-            className={
-              "rounded-[var(--radius-card)] border border-[var(--color-border)] " +
-              "bg-[var(--surface)] p-4 text-sm text-[var(--text-muted)]"
-            }
-          >
-            Ask Genie for something, for example something spicy under ₹300 with no
-            peanuts, vegetarian.
-          </p>
+        {isEmpty ? (
+          <GreetingHero
+            profileName={profile?.display_name ?? null}
+            suggestions={suggestions}
+            onSuggestion={(text) => void send(text)}
+          />
         ) : null}
 
-        {state.messages.map((message) => {
-          const isAgent = message.role === 'genie';
-          return (
-            <FadeIn key={message.id}>
-              <MessageBubble role={isAgent ? 'agent' : 'user'} text={message.content}>
-                {isAgent ? <StreamingDots active={message.pending} /> : null}
-                {message.id === lastGenieId && state.suggestions.length > 0 ? (
-                  <SuggestionChips
-                    options={state.suggestions}
-                    disabled={streaming}
-                    onPick={(option) => void send(option)}
-                  />
-                ) : null}
-              </MessageBubble>
-            </FadeIn>
-          );
-        })}
+        <MessageList
+          messages={state.messages}
+          streaming={streaming}
+          suggestions={state.suggestions}
+          onPickSuggestion={(text) => void send(text)}
+          userName={profile?.display_name ?? null}
+        />
 
-        <TracePanel events={state.trace} />
+        <TraceTimeline events={state.trace} />
 
         {state.clarify ? (
           <ClarifyCard
@@ -144,9 +153,14 @@ export function ChatView({ onViewOrders }: { onViewOrders: () => void }) {
       </div>
 
       <ChatInput
+        value={draft}
+        onChange={setDraft}
+        onSend={(text) => {
+          void send(text);
+          setDraft('');
+        }}
         disabled={streaming}
-        hint={inputHint(streaming, state.finishReason)}
-        onSend={(text) => void send(text)}
+        placeholder={inputHint(streaming, state.finishReason)}
       />
     </section>
   );
