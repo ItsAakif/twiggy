@@ -226,6 +226,22 @@ def _address_is_local(address: Any) -> bool:
 
 
 @pytest.fixture(autouse=True)
+def no_quota_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep graph tests away from the quota table.
+
+    Why: app.core.db builds its engine from the development .env at import
+    time, so the graph-level count_calls would write to the development
+    database during tests. The quota logic itself is tested directly in
+    test_llm_quota.py with the rolled-back fixture session.
+    """
+
+    async def _noop(count: int, session: AsyncSession | None = None) -> None:
+        return None
+
+    monkeypatch.setattr("app.agent.graph.count_calls", _noop)
+
+
+@pytest.fixture(autouse=True)
 def block_outbound_network(monkeypatch: pytest.MonkeyPatch) -> None:
     """Allow the local Postgres container only, so a stray HTTP client call fails loudly."""
     real_connect = socket.socket.connect

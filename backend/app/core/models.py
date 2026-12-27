@@ -16,6 +16,7 @@ from sqlalchemy import (
     ARRAY,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -391,3 +392,20 @@ class OrderItem(Base):
     quantity: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     unit_price_inr: Mapped[int] = mapped_column(Integer, nullable=False)
     line_total_inr: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class LlmDailyCall(Base):
+    """Provider requests counted per UTC day, for the free-tier usage meter.
+
+    Why a table: the meter must survive a server restart, so the count lives in
+    the database instead of process memory. One row per UTC day; the provider's
+    own reset timezone is not pinned, so the day boundary is ours (UTC) and the
+    health answer presents the count as this deployment's own tally.
+    """
+
+    __tablename__ = "llm_daily_calls"
+
+    day: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    calls: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )

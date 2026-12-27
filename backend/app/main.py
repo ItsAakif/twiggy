@@ -35,6 +35,7 @@ from app.core.errors import (
     request_validation_error_handler,
 )
 from app.core.eval_token import router as eval_token_router
+from app.core.llm_quota import calls_on, today_utc
 from app.core.logging import configure_logging, get_logger
 from app.mcp_server.server import MCP_PATH, mount_mcp
 
@@ -127,6 +128,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         automated testing can be planned around the free-tier limit instead of
         failing on a 429 mid-session. They are labels from settings, not live
         detection - the remaining quota is only visible in the provider console.
+        llm_calls_today is this deployment's own tally of provider requests
+        since UTC midnight (llm_quota), persisted so a restart keeps it; it is
+        null on the degraded answer because the database is unreachable.
         """
         llm = {
             "llm_provider": resolved.llm_provider,
@@ -136,15 +140,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
         try:
             await session.execute(text("SELECT 1"))
+            calls_today: int | None = await calls_on(session, today_utc())
         except Exception:
             logger.warning("health.db_down")
             return JSONResponse(
                 status_code=503,
-                content={"status": "degraded", "db": "down", "version": APP_VERSION, **llm},
+                content={
+                    "status": "degraded",
+                    "db": "down",
+                    "version": APP_VERSION,
+                    **llm,
+                    "llm_calls_today": None,
+                },
             )
         return JSONResponse(
             status_code=200,
-            content={"status": "ok", "db": "up", "version": APP_VERSION, **llm},
+            content={
+                "status": "ok",
+                "db": "up",
+                "version": APP_VERSION,
+                **llm,
+                "llm_calls_today": calls_today,
+            },
         )
 
     application.add_api_route("/health", health, methods=["GET"], tags=["health"])

@@ -57,6 +57,7 @@ from langgraph.types import interrupt
 
 from app.agent import prompts
 from app.agent.llm import LlmGateway
+from app.core.llm_quota import count_calls
 from app.agent.state import (
     GenieState,
     ProfileSnapshot,
@@ -248,6 +249,8 @@ def build_graph(
         )
         started = time.perf_counter()
         reply = await gateway.structured_invoke(RouteDecision, messages)
+        # Every provider request counts against the daily cap, retries included.
+        await count_calls(len(reply.attempts) + reply.failures)
         duration_ms = int((time.perf_counter() - started) * 1000)
         # Every attempt that reached the provider is counted, and the failed attempts are
         # reported as retries so a rate limited run does not look like a cheaper run.
@@ -307,6 +310,8 @@ def build_graph(
         )
         messages: list[BaseMessage] = [prompts.system_message(note), *state["messages"]]
         started = time.perf_counter()
+        # Counted before the call so a provider error still counts as the request.
+        await count_calls(1)
         reply = await bound.ainvoke(messages)
         duration_ms = int((time.perf_counter() - started) * 1000)
         message = reply if isinstance(reply, AIMessage) else AIMessage(content=str(reply))

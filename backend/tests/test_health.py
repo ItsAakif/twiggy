@@ -34,6 +34,10 @@ async def test_api_health_reports_ok(seeded_db: None, client: httpx.AsyncClient)
     assert body["llm_key_plan"] in {"free", "paid"}
     assert isinstance(body["llm_daily_free_cap"], int)
     assert body["llm_daily_free_cap"] > 0
+    # The deployment's own tally of provider requests today, persisted in
+    # llm_daily_calls; zero or more, never missing on the ok answer.
+    assert isinstance(body["llm_calls_today"], int)
+    assert body["llm_calls_today"] >= 0
 
 
 async def test_root_health_alias(seeded_db: None, client: httpx.AsyncClient) -> None:
@@ -69,6 +73,8 @@ async def test_health_reports_degraded_when_the_database_is_down(
     # which model and daily cap the deployment runs.
     assert body["llm_model"]
     assert body["llm_daily_free_cap"] > 0
+    # The tally needs the database, so the degraded answer carries null.
+    assert body["llm_calls_today"] is None
 
 
 async def test_unknown_restaurant_returns_the_error_envelope(
