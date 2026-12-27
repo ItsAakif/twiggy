@@ -24,11 +24,12 @@ backend/.venv
 build
 dist
 
-# Test, eval and run output. The image serves the API; the suites run from a checkout.
+# Test and run output. The image serves the API; the suites run from a checkout.
+# RESULTS_LAYER2.md deliberately stays in: /api/status reads it at runtime for the
+# eval row, and backend/tests/test_dockerignore.py pins that packaging contract.
 backend/tests
 backend/evals/runs
 backend/evals/RESULTS.md
-backend/evals/RESULTS_LAYER2.md
 
 # Frontend toolchain output. The SPA is deployed separately by its own host.
 frontend
