@@ -9,10 +9,10 @@ import { SpotlightCard } from '../bits/SpotlightCard';
 import { RequestIcon, type RequestIconName } from './requestIcons';
 import type { Suggestion } from './suggestions';
 
-// One line icon per suggestion id, decorative beside the card text.
+// One duotone icon per suggestion id, decorative beside the card text.
 const ICONS: Record<string, RequestIconName> = {
-  surprise: 'sparkle',
-  budget: 'tag',
+  surprise: 'gift',
+  budget: 'wallet',
   south: 'bowl',
   biryani: 'bowl',
   spicy: 'flame',
@@ -41,10 +41,7 @@ export function SuggestionCards({ suggestions, onPick }: SuggestionCardsProps) {
             ].join(' ')}
           >
             <span className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
-              <RequestIcon
-                name={ICONS[suggestion.id] ?? 'sparkle'}
-                className="text-[var(--brand-strong)]"
-              />
+              <RequestIcon name={ICONS[suggestion.id] ?? 'gift'} />
               {suggestion.title}
             </span>
             <span className="text-xs text-[var(--text-muted)]">

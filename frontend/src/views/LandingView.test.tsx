@@ -109,6 +109,17 @@ describe('landing page content', () => {
       expect(card.querySelector('svg')).not.toBeNull();
     }
   });
+
+  it('layers the decorative silk wash behind the page, inert and hidden', () => {
+    renderLanding();
+    const layer = container.querySelector('.silk-container');
+    expect(layer).not.toBeNull();
+    const wrapper = layer?.parentElement;
+    expect(wrapper?.getAttribute('aria-hidden')).toBe('true');
+    expect(wrapper?.className).toContain('pointer-events-none');
+    expect(wrapper?.className).toContain('-z-10');
+    expect(layer?.querySelector('canvas.silk-canvas')).not.toBeNull();
+  });
 });
 
 describe('landing page routing', () => {

@@ -142,7 +142,10 @@ describe('Shell sidebar', () => {
   it('separates the logo section with a divider line', () => {
     stubMatchMedia(false);
     renderShell();
-    const logoRow = container.querySelector('aside')?.firstElementChild;
+    const aside = container.querySelector('aside');
+    const logoRow = Array.from(aside?.children ?? []).find(
+      (el) => el.getAttribute('role') !== 'separator',
+    );
     expect(logoRow?.className).toContain('border-b');
   });
 
@@ -157,6 +160,34 @@ describe('Shell sidebar', () => {
     renderShell({ footer: <p>usage meter</p> });
     expect(container.querySelector('aside')).toBeNull();
     expect(container.textContent).not.toContain('usage meter');
+  });
+
+  it('sizes the sidebar from state and offers a resize separator on desktop', () => {
+    stubMatchMedia(false);
+    renderShell();
+    const aside = container.querySelector('aside') as HTMLElement;
+    expect(aside.style.width).toBe('240px');
+    const handle = aside.querySelector('[role="separator"]');
+    expect(handle).not.toBeNull();
+    expect(handle?.getAttribute('aria-label')).toBe('Resize sidebar');
+    expect(handle?.getAttribute('aria-valuenow')).toBe('240');
+    expect(handle?.getAttribute('aria-valuemin')).toBe('200');
+    expect(handle?.getAttribute('aria-valuemax')).toBe('360');
+  });
+
+  it('restores a persisted sidebar width within bounds', () => {
+    window.localStorage.setItem('twiggy.sidebarWidth', '300');
+    stubMatchMedia(false);
+    renderShell();
+    const aside = container.querySelector('aside') as HTMLElement;
+    expect(aside.style.width).toBe('300px');
+    window.localStorage.removeItem('twiggy.sidebarWidth');
+  });
+
+  it('renders no resize separator on mobile', () => {
+    stubMatchMedia(true);
+    renderShell();
+    expect(container.querySelector('[role="separator"]')).toBeNull();
   });
 });
 

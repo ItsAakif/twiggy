@@ -572,7 +572,8 @@ button {
 
 @media (min-width: 1024px) {
   .app-body {
-    grid-template-columns: minmax(0, 1fr) 380px;
+    /* --panel-width is set inline by App from the resizable panel state. */
+    grid-template-columns: minmax(0, 1fr) var(--panel-width, 380px);
   }
 
   .app-main {
@@ -1263,6 +1264,26 @@ button {
 
 .stack-gap-sm {
   gap: var(--space-sm);
+}
+
+/* ---------- Duotone request icons ---------- */
+/* Brand tones for the kubai two-tone solid icons (requestIcons.tsx). CSS
+   classes, not presentation attributes, because var() does not resolve inside
+   SVG attributes. -a is the primary accent, -b the light body. */
+.duotone-fill-a {
+  fill: var(--brand);
+}
+
+.duotone-fill-b {
+  fill: var(--brand-soft);
+}
+
+.duotone-stroke-a {
+  stroke: var(--brand);
+}
+
+.duotone-stroke-b {
+  stroke: var(--brand-soft);
 }
 
 /* ---------- Reduced motion ---------- */

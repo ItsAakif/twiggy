@@ -18,16 +18,16 @@ export function AuthHero({ className }: AuthHeroProps) {
   return (
     <div
       className={cn(
-        'flex flex-col justify-between gap-8 p-8',
+        'flex flex-col items-center justify-center gap-8 p-8 text-center',
         'bg-[var(--color-ink)] text-[var(--color-surface-brand-tint)]',
         className,
       )}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex items-center justify-center gap-2">
         <LogoMark size={36} title="Twiggy" />
         <span className="font-display text-xl font-bold">Twiggy Genie</span>
       </div>
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col items-center gap-4">
         <p className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--brand)]">
           Food ordering by chat
         </p>
@@ -35,7 +35,7 @@ export function AuthHero({ className }: AuthHeroProps) {
           Tell Genie.{' '}
           <span className="italic text-[var(--brand)]">Eat well.</span>
         </p>
-        <p className="max-w-sm text-sm opacity-80">
+        <p className="mx-auto max-w-sm text-sm opacity-80">
           Type a craving in English or Hinglish. Diet and budget rules apply on
           their own.
         </p>

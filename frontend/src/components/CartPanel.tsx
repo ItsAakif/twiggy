@@ -363,7 +363,12 @@ export function CartPanel({
       aria-hidden={panelHidden}
       inert={panelHidden}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div
+        className={[
+          'flex items-center justify-between gap-2 pb-3',
+          'border-b border-[var(--color-border)]',
+        ].join(' ')}
+      >
         <h2 className="text-lg font-semibold text-[var(--text)]">Your cart</h2>
         <Button variant="ghost" size="sm" className="lg:hidden" onClick={onClose}>
           Close cart

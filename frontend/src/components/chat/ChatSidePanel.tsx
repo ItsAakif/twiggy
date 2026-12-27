@@ -171,7 +171,12 @@ export function ChatSidePanel({
       aria-hidden={panelHidden}
       inert={panelHidden}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div
+        className={[
+          'flex items-center justify-between gap-2 pb-3',
+          'border-b border-[var(--color-border)]',
+        ].join(' ')}
+      >
         <div role="tablist" aria-label="Cart and orders" className="flex gap-1">
           {TABS.map((item, index) => {
             const selected = tab === item.id;

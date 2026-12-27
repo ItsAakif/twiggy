@@ -6,10 +6,11 @@
 // quiet waiting state instead of flashing a route. Routing is the hand-rolled
 // History-API helper in utils/router (no router dependency).
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { CartPanel } from './components/CartPanel';
 import { ChatSidePanel } from './components/chat/ChatSidePanel';
 import { UsageMeter } from './components/chat/UsageMeter';
+import { ResizeHandle, storedWidth, storeWidth } from './components/ResizeHandle';
 import { Shell, type View } from './components/Shell';
 import { Button } from './components/ui';
 import { AuthProvider, useAuth } from './state/auth';
@@ -24,6 +25,11 @@ import { OrdersView } from './views/OrdersView';
 import { ProfileView } from './views/ProfileView';
 import { formatInr } from './utils/money';
 import { navigate, usePath } from './utils/router';
+
+const PANEL_WIDTH_KEY = 'twiggy.panelWidth';
+const PANEL_MIN = 300;
+const PANEL_MAX = 560;
+const PANEL_DEFAULT = 380;
 
 function CartBar({ onOpen }: { onOpen: () => void }) {
   const { cart } = useCart();
@@ -60,6 +66,9 @@ function AuthenticatedApp() {
   const [view, setView] = useState<View>('chat');
   const [menuId, setMenuId] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  const [panelWidth, setPanelWidth] = useState(() =>
+    storedWidth(PANEL_WIDTH_KEY, PANEL_DEFAULT, PANEL_MIN, PANEL_MAX),
+  );
 
   // The route switch only renders this tree when authenticated; the profile
   // guard is a safety net for the interval between status and profile updates.
@@ -103,7 +112,10 @@ function AuthenticatedApp() {
         </>
       }
     >
-      <div className="app-body">
+      <div
+        className="app-body relative"
+        style={{ '--panel-width': `${panelWidth}px` } as CSSProperties}
+      >
         <main className="app-main">
           {view === 'chat' ? <ChatView onViewOrders={() => setView('orders')} /> : null}
           {view === 'browse' ? (
@@ -144,6 +156,20 @@ function AuthenticatedApp() {
             }}
           />
         )}
+
+        {/* Drag the boundary to resize the right panel; the main column is
+            minmax(0, 1fr), so every section adjusts live. Keyboard: arrows. */}
+        <ResizeHandle
+          value={panelWidth}
+          min={PANEL_MIN}
+          max={PANEL_MAX}
+          direction={-1}
+          onChange={setPanelWidth}
+          onCommit={(next) => storeWidth(PANEL_WIDTH_KEY, next)}
+          label="Resize cart panel"
+          className="hidden lg:block"
+          style={{ left: 'calc(100% - var(--panel-width) - 4px)' }}
+        />
       </div>
 
       <CartBar onOpen={() => setCartOpen(true)} />

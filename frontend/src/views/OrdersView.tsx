@@ -70,7 +70,12 @@ export function OrdersView() {
 
   return (
     <section aria-label="Your orders" className="mx-auto flex max-w-[720px] flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div
+        className={[
+          'flex flex-wrap items-center justify-between gap-2 pb-3',
+          'border-b border-[var(--color-border)]',
+        ].join(' ')}
+      >
         <h1 className="text-xl font-bold">Your orders</h1>
         <Button
           variant="secondary"

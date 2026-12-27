@@ -65,6 +65,7 @@
      of truth. --radius-card matches the rounded-2xl card language (16px). */
   --brand: #FC8019;
   --brand-strong: #B84E00;
+  --brand-soft: #FECCA3; /* duotone icon bodies: the brand at 40% over white */
   --surface: var(--color-surface);
   --surface-muted: var(--color-surface-subtle);
   --text: var(--color-ink);

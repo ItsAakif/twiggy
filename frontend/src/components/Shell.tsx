@@ -9,12 +9,18 @@
 // reworked frame drops the legacy header classes from its markup; the rules
 // themselves stay in app.css for the views that still reference them.
 
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { dietLabel } from '../utils/format';
 import { formatInr } from '../utils/money';
 import { useMediaQuery } from '../utils/useMediaQuery';
 import { LogoMark, Wordmark } from './brand';
 import { cn } from './primitives/utils';
+import { ResizeHandle, storedWidth, storeWidth } from './ResizeHandle';
+
+const SIDEBAR_WIDTH_KEY = 'twiggy.sidebarWidth';
+const SIDEBAR_MIN = 200;
+const SIDEBAR_MAX = 360;
+const SIDEBAR_DEFAULT = 240;
 
 export type View = 'chat' | 'browse' | 'menu' | 'orders' | 'profile';
 
@@ -176,6 +182,9 @@ export function Shell({
   footer = null,
 }: ShellProps) {
   const isMobile = useMediaQuery('(max-width: 767px)');
+  const [sidebarWidth, setSidebarWidth] = useState(() =>
+    storedWidth(SIDEBAR_WIDTH_KEY, SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX),
+  );
   return (
     <div className="app-shell">
       {isMobile ? (
@@ -192,12 +201,22 @@ export function Shell({
       <div className="flex min-h-0 flex-1">
         {isMobile ? null : (
           <aside
+            style={{ width: sidebarWidth }}
             className={[
-              'sticky top-0 flex h-screen w-60 shrink-0 flex-col gap-4',
+              'sticky top-0 flex h-screen shrink-0 flex-col gap-4',
               'overflow-y-auto border-r border-[var(--color-border)]',
-              'bg-[var(--surface)] p-4',
+              'bg-[var(--surface)] p-4 relative',
             ].join(' ')}
           >
+            <ResizeHandle
+              value={sidebarWidth}
+              min={SIDEBAR_MIN}
+              max={SIDEBAR_MAX}
+              onChange={setSidebarWidth}
+              onCommit={(next) => storeWidth(SIDEBAR_WIDTH_KEY, next)}
+              label="Resize sidebar"
+              className="-right-1"
+            />
             <div
               className={[
                 'flex items-center gap-2 px-1 pb-4',

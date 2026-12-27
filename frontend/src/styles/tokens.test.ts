@@ -12,6 +12,7 @@ describe('design tokens', () => {
   it('defines the same brand hexes as CSS variables', () => {
     expect(tokensCss).toMatch(/--brand:\s*#FC8019/);
     expect(tokensCss).toMatch(/--brand-strong:\s*#B84E00/);
+    expect(tokensCss).toMatch(/--brand-soft:\s*#FECCA3/);
   });
 
   it('defines the redesign surface, text, radius and shadow variables', () => {

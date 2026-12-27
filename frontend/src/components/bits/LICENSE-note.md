@@ -53,6 +53,9 @@ SOFTWARE.
   the React Bits ContextMeter component (source provided by the project owner
   from reactbits.dev; same upstream repository and the same MIT + Commons
   Clause license reproduced above)
+- `Silk.tsx` and `Silk.css`, the TypeScript + CSS variant of the React Bits
+  Silk WebGL background component (source provided by the project owner from
+  reactbits.dev; same upstream repository and license)
 
 ## Changes made while copying in
 
@@ -79,6 +82,12 @@ SOFTWARE.
   'tokens') added so the dial can meter daily calls. Component logic and
   markup are otherwise unmodified. `ContextMeter.css` is copied verbatim; the Twiggy
   wrapper passes brand tokens through the color and surfaceColor props.
+- `Silk.tsx`: the 'use client' directive removed (Vite SPA, not Next.js);
+  authored lines wrapped to the 100-character rule, with GLSL shader sources
+  wrapped only at spaces (ordinary whitespace in GLSL, semantics unchanged;
+  confirmed by a headless Chrome render check). Component logic unmodified.
+  `Silk.css` is copied verbatim; the landing page passes brand colors through
+  the color and sheenColor props.
 
 The components are used inside this application only; they are not sold,
 sublicensed, or redistributed on their own, per the Commons Clause.

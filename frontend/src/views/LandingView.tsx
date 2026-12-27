@@ -9,6 +9,7 @@
 
 import { Illustration } from '../components/Illustration';
 import { LogoMark, Wordmark } from '../components/brand';
+import Silk from '../components/bits/Silk';
 import { RequestIcon, type RequestIconName } from '../components/chat/requestIcons';
 import { Button } from '../components/primitives';
 import { useAuth } from '../state/auth';
@@ -17,11 +18,11 @@ import { navigate } from '../utils/router';
 // Our own suggestion copy (mirrors the chat hero cards). Clicking a card only
 // navigates; nothing is sent to the backend from the landing page.
 const REQUESTS: { text: string; icon: RequestIconName }[] = [
-  { text: 'Surprise me', icon: 'sparkle' },
-  { text: 'A full meal under ₹300', icon: 'tag' },
+  { text: 'Surprise me', icon: 'gift' },
+  { text: 'A full meal under ₹300', icon: 'wallet' },
   { text: 'Dosa, idli and vada', icon: 'bowl' },
   { text: 'Chaat, pakora and rolls', icon: 'flame' },
-  { text: 'Something spicy without peanuts', icon: 'leafSlash' },
+  { text: 'Something spicy without peanuts', icon: 'leafOff' },
 ];
 
 export function LandingView() {
@@ -30,8 +31,37 @@ export function LandingView() {
   const start = () => navigate(authed ? '/app' : '/auth');
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-8 px-4 py-6">
-      <header className="flex items-center justify-between gap-4">
+    <div className="relative mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-8 px-4 py-6">
+      {/* Brand-tinted silk wash behind the whole page. The body gradient shows
+          through the canvas alpha; without WebGL the layer renders nothing and
+          the gradient alone remains. Decorative and inert. */}
+      <div
+        className="pointer-events-none fixed inset-0 -z-10 opacity-50"
+        aria-hidden="true"
+      >
+        <Silk
+          lightMode
+          color="#F5D9BC"
+          sheenColor="#FFFFFF"
+          speed={1.5}
+          scale={0.9}
+          noiseIntensity={0.4}
+          sheen={0.22}
+          depth={0.2}
+          glow={0.1}
+          ripple={0.5}
+          wave={0.6}
+          fade={0.45}
+          mouseInteraction={false}
+          clickRipple={false}
+        />
+      </div>
+      <header
+        className={[
+          'flex items-center justify-between gap-4 pb-4',
+          'border-b border-[var(--color-border)]',
+        ].join(' ')}
+      >
         <div className="flex items-center gap-2">
           <LogoMark size={36} title="Twiggy" />
           <Wordmark withGenie className="text-xl" />
@@ -51,14 +81,14 @@ export function LandingView() {
         className={[
           'grid gap-8 rounded-[var(--radius-card)] p-8 md:grid-cols-2',
           'bg-[var(--color-ink)] text-[var(--color-surface-brand-tint)]',
-          'md:items-center md:p-12',
+          'shadow-[var(--shadow-2)] md:items-center md:p-12',
         ].join(' ')}
       >
         <div className="flex flex-col items-start gap-5">
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--brand)]">
             Chat-first food ordering
           </p>
-          <h1 className="font-display text-4xl font-bold leading-tight md:text-5xl">
+          <h1 className="text-balance font-display text-4xl font-bold leading-tight md:text-5xl">
             Ask for dinner.{' '}
             <span className="italic text-[var(--brand)]">Get dinner.</span>
           </h1>
@@ -104,14 +134,11 @@ export function LandingView() {
                 'flex min-h-11 flex-col items-start justify-between gap-3',
                 'rounded-[var(--radius-card)] border border-[var(--color-border)]',
                 'bg-[var(--surface)] p-4 text-left text-sm text-[var(--text)]',
-                'transition-colors hover:border-[var(--brand)]',
+                'shadow-[var(--shadow-1)] transition-colors hover:border-[var(--brand)]',
               ].join(' ')}
             >
               <span className="flex w-full items-center justify-between">
-                <RequestIcon
-                  name={request.icon}
-                  className="text-[var(--brand-strong)]"
-                />
+                <RequestIcon name={request.icon} />
                 <span aria-hidden="true" className="text-[var(--brand-strong)]">
                   →
                 </span>

@@ -130,4 +130,23 @@ describe('authenticated app shell', () => {
     expect(html).toContain('aria-current="page"');
     expect(html).toContain('var(--brand-strong)');
   });
+
+  it('wires both resize separators and the panel width variable', async () => {
+    await renderApp();
+    const separators = Array.from(
+      container.querySelectorAll('[role="separator"]'),
+    );
+    const labels = separators.map((el) => el.getAttribute('aria-label'));
+    expect(labels).toContain('Resize sidebar');
+    expect(labels).toContain('Resize cart panel');
+    const body = container.querySelector('.app-body') as HTMLElement;
+    expect(body.style.getPropertyValue('--panel-width')).toBe('380px');
+    const panel = separators.find(
+      (el) => el.getAttribute('aria-label') === 'Resize cart panel',
+    ) as HTMLElement;
+    expect(panel.getAttribute('aria-valuenow')).toBe('380');
+    expect(panel.getAttribute('aria-valuemin')).toBe('300');
+    expect(panel.getAttribute('aria-valuemax')).toBe('560');
+    expect(panel.style.left).toBe('calc(100% - var(--panel-width) - 4px)');
+  });
 });
