@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Twiggy logo mark: a genie lamp with a leafy twig sprouting from its
+       spout. Palette: #FC8019 identity fill (graphics only, never text),
+       #B84E00 depth (foot, lid, finial), leaf accent #3E7D1F (the single
+       secondary hue, graphics only). Simplified geometry so the silhouette
+       stays legible at 16-32px favicon sizes. Long path data is wrapped
+       across lines; XML normalizes the breaks to spaces. -->
+  <g transform="translate(-1.2 1.7)">
+    <path d="M15 33 C 3 31 2 49 14 52" fill="none" stroke="#FC8019"
+          stroke-width="4" stroke-linecap="round"/>
+    <path d="M19 53 L39 53 L44 59 L14 59 Z" fill="#B84E00"/>
+    <path d="M29 29 C 21 29 15 35 12 43 C 9 51 16 54 29 54
+             C 42 54 49 51 46 43 C 43 35 37 29 29 29 Z" fill="#FC8019"/>
+    <path d="M22 30 C 22 24 36 24 36 30 Z" fill="#B84E00"/>
+    <circle cx="29" cy="22.5" r="2" fill="#B84E00"/>
+    <path d="M42 48 C 50 44 55 35 56 22 L 50 21
+             C 49 32 45 39 38 42 Z" fill="#FC8019"/>
+    <path d="M53 22 C 53 17 52 13 50 9" fill="none" stroke="#3E7D1F"
+          stroke-width="3" stroke-linecap="round"/>
+    <path d="M50 10 C 43 11 37 8 36 2 C 43 1 49 4 50 10 Z" fill="#3E7D1F"/>
+    <path d="M51 11 C 55 5 62 4 63 8 C 61 14 55 15 51 11 Z" fill="#3E7D1F"/>
+  </g>
+</svg>

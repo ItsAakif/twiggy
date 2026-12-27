@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <!-- Twiggy mascot: the genie lamp character with a simple face and a leafy
+       twig sprout from the spout. Palette: #FC8019 body, #B84E00 depth,
+       #3E7D1F leaf accent, #282C3F ink face, #FDF0E7 bandage. Body geometry
+       is shared across the four expression files; only the face and small
+       extras differ. Long path data is wrapped across lines; XML normalizes
+       the breaks to spaces. Expression: celebrating (order placed). -->
+  <g transform="translate(-4 3.5)">
+    <path d="M26 48 C 10 45 8 70 24 74" fill="none" stroke="#FC8019"
+          stroke-width="5" stroke-linecap="round"/>
+    <path d="M30 78 L62 78 L70 86 L22 86 Z" fill="#B84E00"/>
+    <path d="M46 36 C 34 36 25 44 21 56 C 17 68 26 78 46 78
+             C 66 78 75 68 71 56 C 67 44 58 36 46 36 Z" fill="#FC8019"/>
+    <path d="M34 37 C 34 29 58 29 58 37 Z" fill="#B84E00"/>
+    <circle cx="46" cy="28.5" r="3" fill="#B84E00"/>
+    <path d="M61 73 C 73 67 81 52 84 30 L 75 29
+             C 73 47 67 58 56 62 Z" fill="#FC8019"/>
+    <path d="M79 30 C 79 23 77 17 75 13" fill="none" stroke="#3E7D1F"
+          stroke-width="4" stroke-linecap="round"/>
+    <path d="M75 14 C 65 16 56 12 54 4 C 64 2 73 6 75 14 Z" fill="#3E7D1F"/>
+    <path d="M76 15 C 82 7 91 6 94 11 C 91 19 82 20 76 15 Z" fill="#3E7D1F"/>
+    <path d="M34 56 Q 38 50 42 56" fill="none" stroke="#282C3F"
+          stroke-width="3" stroke-linecap="round"/>
+    <path d="M50 56 Q 54 50 58 56" fill="none" stroke="#282C3F"
+          stroke-width="3" stroke-linecap="round"/>
+    <path d="M36 64 Q 46 80 56 64 Z" fill="#282C3F"/>
+    <path d="M20 9 L 21.25 12.75 L 25 14 L 21.25 15.25 L 20 19
+             L 18.75 15.25 L 15 14 L 18.75 12.75 Z" fill="#FC8019"/>
+    <path d="M34 3 L 34.75 5.25 L 37 6 L 34.75 6.75 L 34 9
+             L 33.25 6.75 L 31 6 L 33.25 5.25 Z" fill="#B84E00"/>
+  </g>
+</svg>
