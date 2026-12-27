@@ -9,7 +9,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authApi } from '../api/endpoints';
-import { getToken, setToken, TOKEN_STORAGE_KEY } from '../api/http';
+import { ApiError, getToken, setToken, TOKEN_STORAGE_KEY } from '../api/http';
 import type { ProfileResponse } from '../types';
 import { AuthProvider, useAuth } from './auth';
 
@@ -19,10 +19,12 @@ vi.mock('../api/endpoints', () => ({
     login: vi.fn(),
     signup: vi.fn(),
     updateMe: vi.fn(),
+    evalToken: vi.fn(),
   },
 }));
 
 const meMock = vi.mocked(authApi.me);
+const evalTokenMock = vi.mocked(authApi.evalToken);
 
 const PROFILE: ProfileResponse = {
   email: 'a@example.com',
@@ -60,6 +62,7 @@ afterEach(() => {
   container.remove();
   setToken(null);
   localStorage.clear();
+  sessionStorage.clear();
   vi.clearAllMocks();
 });
 
@@ -84,16 +87,162 @@ describe('session restore on mount', () => {
 
   it('clears an expired stored token back to anonymous', async () => {
     localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-expired');
-    meMock.mockRejectedValue(new Error('unauthorized'));
+    meMock.mockRejectedValue(new ApiError('identity_invalid', 'expired', 401));
     await renderProvider();
     expect(container.textContent).toBe('anonymous:none');
     expect(getToken()).toBeNull();
     expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
   });
 
+  it('keeps the token and reports unreachable when the server cannot be reached', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-1');
+    meMock.mockRejectedValue(new ApiError('network_error', 'server down', 0));
+    await renderProvider();
+    expect(container.textContent).toBe('unreachable:none');
+    expect(getToken()).toBe('jwt-1');
+  });
+
+  it('retries the restore on demand and recovers when the server is back', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-1');
+    meMock.mockRejectedValueOnce(new ApiError('network_error', 'server down', 0));
+    meMock.mockResolvedValue(PROFILE);
+
+    function RetryProbe() {
+      const { status, retryRestore } = useAuth();
+      return (
+        <div>
+          <p>{status}</p>
+          <button type="button" onClick={retryRestore}>
+            retry
+          </button>
+        </div>
+      );
+    }
+
+    await act(async () => {
+      root.render(
+        <AuthProvider>
+          <RetryProbe />
+        </AuthProvider>,
+      );
+    });
+    expect(container.textContent).toContain('unreachable');
+
+    const retry = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'retry',
+    );
+    await act(async () => {
+      retry?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(container.textContent).toContain('authenticated');
+    expect(meMock).toHaveBeenCalledTimes(2);
+  });
+
   it('stays anonymous without a stored token and never calls me', async () => {
     await renderProvider();
     expect(container.textContent).toBe('anonymous:none');
     expect(meMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('one-click practice accounts', () => {
+  const EVAL_PROFILE: ProfileResponse = {
+    ...PROFILE,
+    email: null,
+    source: 'eval',
+    display_name: null,
+    diet: 'jain',
+    city: 'Delhi',
+    default_budget_inr: 600,
+  };
+
+  function DemoProbe() {
+    const { status, demoName, loginDemo, logout } = useAuth();
+    return (
+      <div>
+        <p>{`${status}:${demoName ?? 'no-demo'}`}</p>
+        <button
+          type="button"
+          onClick={() =>
+            void loginDemo(
+              { diet: 'jain', allergens: [], city: 'Delhi', budget: 600 },
+              'Kabir',
+            )
+          }
+        >
+          try
+        </button>
+        <button type="button" onClick={logout}>
+          out
+        </button>
+      </div>
+    );
+  }
+
+  async function renderDemoProbe(): Promise<void> {
+    await act(async () => {
+      root.render(
+        <AuthProvider>
+          <DemoProbe />
+        </AuthProvider>,
+      );
+    });
+  }
+
+  async function click(label: string): Promise<void> {
+    const button = Array.from(container.querySelectorAll('button')).find(
+      (candidate) => candidate.textContent === label,
+    );
+    if (!button) {
+      throw new Error(`missing button ${label}`);
+    }
+    await act(async () => {
+      button.click();
+    });
+  }
+
+  it('mints a fresh token, enters the app and keeps the persona label', async () => {
+    evalTokenMock.mockResolvedValue({ token: 'eval-jwt-1' });
+    meMock.mockResolvedValue(EVAL_PROFILE);
+    await renderDemoProbe();
+    await click('try');
+
+    expect(evalTokenMock).toHaveBeenCalledWith({
+      diet: 'jain',
+      allergens: [],
+      city: 'Delhi',
+      budget: 600,
+    });
+    expect(getToken()).toBe('eval-jwt-1');
+    expect(container.textContent).toContain('authenticated:Kabir');
+    expect(sessionStorage.getItem('twiggy.demoName')).toBe('Kabir');
+  });
+
+  it('restores the persona label on reload only for eval accounts', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'eval-jwt-1');
+    sessionStorage.setItem('twiggy.demoName', 'Kabir');
+    meMock.mockResolvedValue(EVAL_PROFILE);
+    await renderDemoProbe();
+    expect(container.textContent).toContain('authenticated:Kabir');
+  });
+
+  it('never shows a persona label on a real account', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-1');
+    sessionStorage.setItem('twiggy.demoName', 'Kabir');
+    meMock.mockResolvedValue(PROFILE);
+    await renderDemoProbe();
+    expect(container.textContent).toContain('authenticated:no-demo');
+  });
+
+  it('clears the label and the token on logout', async () => {
+    evalTokenMock.mockResolvedValue({ token: 'eval-jwt-1' });
+    meMock.mockResolvedValue(EVAL_PROFILE);
+    await renderDemoProbe();
+    await click('try');
+    await click('out');
+
+    expect(container.textContent).toContain('anonymous:no-demo');
+    expect(getToken()).toBeNull();
+    expect(sessionStorage.getItem('twiggy.demoName')).toBeNull();
   });
 });

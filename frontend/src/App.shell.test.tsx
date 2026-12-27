@@ -9,6 +9,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { setPendingAsk } from './utils/pendingAsk';
 
 const PROFILE = vi.hoisted(() => ({
   email: 'a@example.com',
@@ -68,6 +69,7 @@ afterEach(() => {
   container.remove();
   vi.unstubAllGlobals();
   window.history.replaceState({}, '', '/');
+  sessionStorage.clear();
 });
 
 async function renderApp(): Promise<void> {
@@ -131,6 +133,15 @@ describe('authenticated app shell', () => {
     expect(html).toContain('var(--brand-strong)');
   });
 
+  it('prefills the composer with a pending ask from a landing card', async () => {
+    setPendingAsk('Surprise me');
+    await renderApp();
+    const input = container.querySelector<HTMLInputElement>('#chat-message');
+    expect(input?.value).toBe('Surprise me');
+    // Consumed on read: a later mount must not prefill again.
+    expect(sessionStorage.getItem('twiggy.pendingAsk')).toBeNull();
+  });
+
   it('wires both resize separators and the panel width variable', async () => {
     await renderApp();
     const separators = Array.from(
@@ -147,6 +158,19 @@ describe('authenticated app shell', () => {
     expect(panel.getAttribute('aria-valuenow')).toBe('380');
     expect(panel.getAttribute('aria-valuemin')).toBe('300');
     expect(panel.getAttribute('aria-valuemax')).toBe('560');
-    expect(panel.style.left).toBe('calc(100% - var(--panel-width) - 4px)');
+    expect(panel.style.left).toBe('calc(100% - min(var(--panel-width), 34vw) - 4px)');
+  });
+
+  it('links to the status page from the sidebar, carrying the origin', async () => {
+    await renderApp();
+    const statusButton = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Status',
+    );
+    expect(statusButton).toBeDefined();
+    await act(async () => {
+      statusButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(window.location.pathname).toBe('/status');
+    expect((window.history.state as { from?: string } | null)?.from).toBe('/app');
   });
 });

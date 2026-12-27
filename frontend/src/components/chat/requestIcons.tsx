@@ -16,6 +16,7 @@ export type RequestIconName = 'gift' | 'wallet' | 'bowl' | 'flame' | 'leafOff';
 export interface RequestIconProps {
   name: RequestIconName;
   className?: string;
+  size?: number;
 }
 
 interface IconPartProps {
@@ -240,13 +241,13 @@ const PARTS: Record<RequestIconName, (props: IconPartProps) => ReactElement> = {
   leafOff: LeafOff,
 };
 
-export function RequestIcon({ name, className }: RequestIconProps) {
+export function RequestIcon({ name, className, size = 20 }: RequestIconProps) {
   const uid = useId().replace(/:/g, '');
   const Part = PARTS[name];
   return (
     <svg
-      width="20"
-      height="20"
+      width={size}
+      height={size}
       viewBox="0 0 16 16"
       aria-hidden="true"
       className={className}

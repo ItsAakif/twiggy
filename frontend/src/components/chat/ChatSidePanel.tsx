@@ -115,14 +115,15 @@ export function ChatSidePanel({
   onViewOrders: () => void;
 }) {
   const [tab, setTab] = useState<TabId>('cart');
-  // Below lg the panel is an off-screen sheet while closed; inert keeps its
-  // controls out of the tab order. On desktop it is always live.
-  const belowLg = useMediaQuery('(max-width: 1023px)');
-  const panelHidden = belowLg && !open;
+  // Below md the panel is an off-screen sheet while closed; inert keeps its
+  // controls out of the tab order. From md up it is the inline right column
+  // and always live, so docking devtools never hides the cart.
+  const belowMd = useMediaQuery('(max-width: 767px)');
+  const panelHidden = belowMd && !open;
 
-  // Escape closes the sheet below lg, matching the cart panel.
+  // Escape closes the sheet below md, matching the cart panel.
   useEffect(() => {
-    if (!open || !belowLg) {
+    if (!open || !belowMd) {
       return;
     }
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -132,7 +133,7 @@ export function ChatSidePanel({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, belowLg, onClose]);
+  }, [open, belowMd, onClose]);
 
   function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') {
@@ -155,17 +156,12 @@ export function ChatSidePanel({
           'shadow-[var(--shadow-2)] transition-transform duration-200 ease-out',
         ].join(' '),
         [
-          'md:bottom-0 md:left-auto md:right-0 md:top-14 md:w-[min(380px,92vw)]',
-          'md:max-h-none md:rounded-t-none md:border-l md:border-t-0 md:pb-4',
+          'md:sticky md:top-14 md:max-h-[calc(100vh-3.5rem)] md:w-auto',
+          'md:translate-x-0 md:translate-y-0 md:rounded-none',
+          'md:border-l md:border-t-0 md:border-[var(--color-border)]',
+          'md:pb-4 md:shadow-none',
         ].join(' '),
-        [
-          'lg:sticky lg:top-14 lg:max-h-[calc(100vh-3.5rem)] lg:w-auto',
-          'lg:translate-x-0 lg:translate-y-0 lg:rounded-none lg:border-l',
-          'lg:border-[var(--color-border)] lg:pb-4 lg:shadow-none',
-        ].join(' '),
-        open
-          ? 'translate-y-0 md:translate-x-0'
-          : 'translate-y-full md:translate-y-0 md:translate-x-full',
+        open ? 'translate-y-0' : 'translate-y-full md:translate-y-0',
       )}
       aria-label="Cart and orders"
       aria-hidden={panelHidden}
@@ -204,7 +200,7 @@ export function ChatSidePanel({
             );
           })}
         </div>
-        <Button variant="ghost" size="sm" className="lg:hidden" onClick={onClose}>
+        <Button variant="ghost" size="sm" className="md:hidden" onClick={onClose}>
           Close
         </Button>
       </div>

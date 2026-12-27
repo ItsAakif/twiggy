@@ -94,6 +94,11 @@ class TurnCapture:
     tool_calls: int = 0
     cart: dict[str, Any] | None = None
     last_added_dish_id: str | None = None
+    # Dish hits from this turn's catalogue searches, in call order, deduplicated
+    # by dish_id. Turn scoped like the other capture facts: the router attaches
+    # them to the answer's message.end so the client can render suggestion
+    # cards. Additive contract field - clients that do not know it ignore it.
+    suggested_dishes: list[dict[str, Any]] = field(default_factory=list)
     pending_confirmation: dict[str, Any] | None = None
     order_placed: dict[str, Any] | None = None
     rejections: list[dict[str, Any]] = field(default_factory=list)
@@ -610,6 +615,8 @@ def _absorb(
                 turn.last_added_dish_id = None
         elif isinstance(dish_id, str):
             turn.last_added_dish_id = dish_id
+    elif name in ("search_restaurants", "get_menu"):
+        _capture_dishes(turn, payload)
     elif name == "preview_order":
         confirmation = _confirmation_payload(payload)
         if confirmation is not None:
@@ -618,6 +625,36 @@ def _absorb(
         order = _order_payload(payload)
         if order is not None:
             turn.order_placed = order
+
+
+DISH_CARD_FIELDS = ("dish_id", "name", "restaurant_name", "price_inr", "veg_type", "spice_level")
+MAX_SUGGESTED_DISHES = 8
+
+
+def _capture_dishes(turn: TurnCapture, payload: dict[str, Any]) -> None:
+    """Keep the card fields of each dish hit, deduplicated, capped per turn.
+
+    Why here: both tool transports funnel their payload through _absorb, so the
+    capture covers the in-process and the MCP path with one branch. Only the
+    fields a suggestion card needs travel to the client.
+    """
+    dishes = payload.get("dishes")
+    if not isinstance(dishes, list):
+        return
+    seen = {dish.get("dish_id") for dish in turn.suggested_dishes}
+    for dish in dishes:
+        if not isinstance(dish, dict):
+            continue
+        if dish.get("safe_for_me") is False:
+            # A card carries an Add button; never offer a dish the guardrails blocked.
+            continue
+        dish_id = dish.get("dish_id")
+        if not isinstance(dish_id, str) or dish_id in seen:
+            continue
+        seen.add(dish_id)
+        turn.suggested_dishes.append({key: dish.get(key) for key in DISH_CARD_FIELDS})
+        if len(turn.suggested_dishes) >= MAX_SUGGESTED_DISHES:
+            return
 
 
 def _confirmation_payload(payload: dict[str, Any]) -> dict[str, Any] | None:

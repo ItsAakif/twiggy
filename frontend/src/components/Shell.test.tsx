@@ -44,6 +44,7 @@ interface RenderOptions {
   activeView?: View;
   onNavigate?: (view: View) => void;
   profile?: { diet: string | null; city: string | null; budget: number | null } | null;
+  demoName?: string | null;
   actions?: ReactNode;
   footer?: ReactNode;
 }
@@ -54,6 +55,7 @@ function renderShell(options: RenderOptions = {}): void {
     activeView = 'chat',
     onNavigate = () => {},
     profile,
+    demoName,
     actions,
     footer,
   } = options;
@@ -64,6 +66,7 @@ function renderShell(options: RenderOptions = {}): void {
         activeView={activeView}
         onNavigate={onNavigate}
         profile={profile}
+        demoName={demoName}
         actions={actions}
         footer={footer}
       >
@@ -312,5 +315,24 @@ describe('Shell responsive nav', () => {
     stubMatchMedia(true);
     renderShell({ city: 'Delhi' });
     expect(container.querySelector('.shell-city')).toBeNull();
+  });
+});
+
+describe('Shell demo account pill', () => {
+  it('shows the persona label next to the profile pills', () => {
+    stubMatchMedia(false);
+    renderShell({
+      profile: { diet: 'jain', city: 'Delhi', budget: 600 },
+      demoName: 'Kabir',
+    });
+    const pill = container.querySelector('[data-testid="demo-pill"]');
+    expect(pill?.textContent).toBe('Kabir (demo)');
+    expect(container.textContent).toContain('Jain');
+  });
+
+  it('renders no demo pill for a real account', () => {
+    stubMatchMedia(false);
+    renderShell({ profile: { diet: 'veg', city: 'Delhi', budget: null } });
+    expect(container.querySelector('[data-testid="demo-pill"]')).toBeNull();
   });
 });

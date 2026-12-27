@@ -18,6 +18,7 @@ import { toApiError } from '../api/http';
 import { useAuth } from './auth';
 import { useCart } from './cart';
 import { chatReducer, initialChatState, type ChatState } from './chatReducer';
+import { loadPersistedChat, savePersistedChat, clearPersistedChat } from './chatPersistence';
 
 interface ChatContextValue {
   state: ChatState;
@@ -35,7 +36,13 @@ interface LastAttempt {
 }
 
 export function ChatProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(chatReducer, initialChatState);
+  // Lazy init restores the persisted transcript (same tab reloads, hot
+  // reloads, crashes); a first visit or a cleared storage starts empty.
+  const [state, dispatch] = useReducer(
+    chatReducer,
+    initialChatState,
+    (initial) => loadPersistedChat() ?? initial,
+  );
   const { status } = useAuth();
   const { setCart } = useCart();
   const sessionIdRef = useRef<string | null>(null);
@@ -49,6 +56,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       lastAttemptRef.current = null;
     }
   }, [status]);
+
+  // Persist every change; an emptied conversation (New chat or logout) clears
+  // the storage instead of writing an empty shell, so the only ways the
+  // transcript disappears are the ones the user asked for.
+  useEffect(() => {
+    if (state.messages.length === 0 && state.sessionId === null) {
+      clearPersistedChat();
+      return;
+    }
+    savePersistedChat(state);
+  }, [state]);
 
   const send = useCallback(
     async (text: string) => {

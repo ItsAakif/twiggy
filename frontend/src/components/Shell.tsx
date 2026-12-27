@@ -15,6 +15,7 @@ import { formatInr } from '../utils/money';
 import { useMediaQuery } from '../utils/useMediaQuery';
 import { LogoMark, Wordmark } from './brand';
 import { cn } from './primitives/utils';
+import { Glass } from 'glisse';
 import { ResizeHandle, storedWidth, storeWidth } from './ResizeHandle';
 
 const SIDEBAR_WIDTH_KEY = 'twiggy.sidebarWidth';
@@ -46,6 +47,10 @@ export interface ShellProps {
   children: ReactNode;
   actions?: ReactNode;
   profile?: ShellProfile | null;
+  /** Persona label of a one-click practice account, shown as a pill. */
+  demoName?: string | null;
+  /** Extra slot directly under the nav pills (e.g. the status page link). */
+  navExtra?: ReactNode;
   // Optional sidebar bottom slot, rendered above the actions on desktop only.
   footer?: ReactNode;
 }
@@ -157,12 +162,23 @@ function ProfilePills({ profile }: { profile: ShellProfile }) {
 function ProfileArea({
   profile,
   city,
+  demoName = null,
 }: {
   profile: ShellProfile | null;
   city: string | null;
+  demoName?: string | null;
 }) {
   if (profile) {
-    return <ProfilePills profile={profile} />;
+    return (
+      <div className="flex flex-col items-start gap-2">
+        {demoName ? (
+          <span className={PILL_CLASS} data-testid="demo-pill">
+            {demoName} (demo)
+          </span>
+        ) : null}
+        <ProfilePills profile={profile} />
+      </div>
+    );
   }
   if (city) {
     return (
@@ -179,6 +195,8 @@ export function Shell({
   children,
   actions,
   profile = null,
+  demoName = null,
+  navExtra = null,
   footer = null,
 }: ShellProps) {
   const isMobile = useMediaQuery('(max-width: 767px)');
@@ -205,7 +223,7 @@ export function Shell({
             className={[
               'sticky top-0 flex h-screen shrink-0 flex-col gap-4',
               'overflow-y-auto border-r border-[var(--color-border)]',
-              'bg-[var(--surface)] p-4 relative',
+              'p-4 relative isolate',
             ].join(' ')}
           >
             <ResizeHandle
@@ -229,11 +247,17 @@ export function Shell({
             <nav className="flex flex-col gap-1" aria-label="Main">
               <NavPills activeView={activeView} onNavigate={onNavigate} />
             </nav>
-            <ProfileArea profile={profile} city={city} />
+            {navExtra}
+            <ProfileArea profile={profile} city={city} demoName={demoName} />
             <div className="mt-auto flex flex-col gap-3">
               {footer}
               {actions}
             </div>
+            <Glass
+              variant="regular"
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 -z-10"
+            />
           </aside>
         )}
         <div className="flex min-w-0 flex-1 flex-col">{children}</div>

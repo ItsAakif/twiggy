@@ -23,9 +23,9 @@ import { ChatInput } from '../components/chat/ChatInput';
 import { GreetingHero } from '../components/chat/GreetingHero';
 import { MessageList } from '../components/chat/MessageList';
 import { buildSuggestions } from '../components/chat/suggestions';
-import { TraceTimeline } from '../components/chat/TraceTimeline';
 import { Button } from '../components/primitives';
 import { useAuth } from '../state/auth';
+import { takePendingAsk } from '../utils/pendingAsk';
 import { useChat } from '../state/chat';
 
 function inputHint(streaming: boolean, finishReason: string | null): string {
@@ -54,6 +54,15 @@ export function ChatView({ onViewOrders }: { onViewOrders: () => void }) {
   const { profile } = useAuth();
   const [draft, setDraft] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    // A landing-page request card clicked earlier hands its exact words over
+    // here; they land in the composer, ready to send.
+    const pending = takePendingAsk();
+    if (pending) {
+      setDraft(pending);
+    }
+  }, []);
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -123,9 +132,8 @@ export function ChatView({ onViewOrders }: { onViewOrders: () => void }) {
           suggestions={state.suggestions}
           onPickSuggestion={(text) => void send(text)}
           userName={profile?.display_name ?? null}
+          trace={state.trace}
         />
-
-        <TraceTimeline events={state.trace} />
 
         {state.clarify ? (
           <ClarifyCard

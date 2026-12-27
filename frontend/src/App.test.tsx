@@ -114,10 +114,34 @@ describe('session restore', () => {
 
   it('clears an expired stored token and lands on /auth', async () => {
     localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-expired');
-    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
+    // A genuine 401 rejection, not a network failure: only a rejected token
+    // clears the session.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: { code: 'identity_invalid', message: 'expired', details: {} },
+            }),
+            { status: 401, headers: { 'Content-Type': 'application/json' } },
+          ),
+        ),
+      ),
+    );
     await renderAt('/app');
     expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
     expect(window.location.pathname).toBe('/auth');
     expect(container.textContent).toContain('Email');
+  });
+
+  it('keeps the session and offers a retry when the server is unreachable', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-1');
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
+    await renderAt('/app');
+    expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBe('jwt-1');
+    expect(window.location.pathname).toBe('/app');
+    expect(container.textContent).toContain('Cannot reach the server');
+    expect(container.textContent).toContain('Retry');
   });
 });

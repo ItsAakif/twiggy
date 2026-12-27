@@ -2,7 +2,7 @@
 /* ChatSidePanel contract tests: the Cart tab renders the existing cart panel
    content, the Orders tab loads recent orders through the existing orders api
    with loading, error and empty states, tabs switch by click and by arrow
-   keys with aria-selected pinned, and below lg the panel is inert while
+   keys with aria-selected pinned, and below md the panel is inert while
    closed and closes on Escape. */
 
 import { act } from 'react';
@@ -49,10 +49,10 @@ vi.mock('../../api/endpoints', () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function stubMatchMedia(options: { belowLg?: boolean } = {}): void {
-  const { belowLg = false } = options;
+function stubMatchMedia(options: { belowMd?: boolean } = {}): void {
+  const { belowMd = false } = options;
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-    matches: query.includes('1023') ? belowLg : query.includes('prefers-reduced-motion'),
+    matches: query.includes('767') ? belowMd : query.includes('prefers-reduced-motion'),
     media: query,
     onchange: null,
     addEventListener: vi.fn(),
@@ -136,7 +136,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
-  stubMatchMedia({ belowLg: false });
+  stubMatchMedia({ belowMd: false });
   mocks.cart = makeCart();
   mocks.loading = false;
   mocks.error = null;
@@ -278,17 +278,17 @@ describe('ChatSidePanel orders tab', () => {
   });
 });
 
-describe('ChatSidePanel sheet behavior below lg', () => {
-  it('is inert while closed below the lg breakpoint', async () => {
-    stubMatchMedia({ belowLg: true });
+describe('ChatSidePanel sheet behavior below md', () => {
+  it('is inert while closed below the md breakpoint', async () => {
+    stubMatchMedia({ belowMd: true });
     await renderPanel({ open: false });
     const aside = container.querySelector('aside');
     expect(aside?.hasAttribute('inert')).toBe(true);
     expect(aside?.getAttribute('aria-hidden')).toBe('true');
   });
 
-  it('closes on Escape below the lg breakpoint', async () => {
-    stubMatchMedia({ belowLg: true });
+  it('closes on Escape below the md breakpoint', async () => {
+    stubMatchMedia({ belowMd: true });
     const onClose = vi.fn();
     await renderPanel({ open: true, onClose });
     await act(async () => {
@@ -298,7 +298,7 @@ describe('ChatSidePanel sheet behavior below lg', () => {
   });
 
   it('stays live on desktop even when closed', async () => {
-    stubMatchMedia({ belowLg: false });
+    stubMatchMedia({ belowMd: false });
     await renderPanel({ open: false });
     const aside = container.querySelector('aside');
     expect(aside?.hasAttribute('inert')).toBe(false);

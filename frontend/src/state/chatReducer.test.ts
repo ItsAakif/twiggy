@@ -375,3 +375,64 @@ describe('chatReducer suggestion chips', () => {
   });
 });
 
+describe('chatReducer dish suggestion cards', () => {
+  function card(id: string) {
+    return {
+      dish_id: id,
+      name: `Dish ${id}`,
+      restaurant_name: 'Test Kitchen',
+      price_inr: 200,
+      veg_type: 'veg',
+      spice_level: 2,
+    };
+  }
+
+  function endWithDishes(messageId: string, dishes: unknown): ChatStreamEvent {
+    return {
+      event: 'message.end',
+      data: { message_id: messageId, content: 'Try these.', finish_reason: 'stop', dishes },
+    } as ChatStreamEvent;
+  }
+
+  it('attaches the cards to the answer, capped at six', () => {
+    const dishes = Array.from({ length: 8 }, (_, index) => card(`D${index}`));
+    const state = reduceAll([runStart(), endWithDishes('m1', dishes)]);
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0].dishes).toHaveLength(6);
+    expect(state.messages[0].dishes?.[0]).toMatchObject({ dish_id: 'D0', price_inr: 200 });
+  });
+
+  it('attaches cards to the message the deltas opened', () => {
+    const state = reduceAll([
+      runStart(),
+      { event: 'message.delta', data: { message_id: 'm1', seq: 1, delta: 'Try ' } },
+      endWithDishes('m1', [card('D1')]),
+    ]);
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0].pending).toBe(false);
+    expect(state.messages[0].dishes).toHaveLength(1);
+  });
+
+  it('leaves dishes undefined when the answer carries none', () => {
+    const state = reduceAll([
+      runStart(),
+      {
+        event: 'message.end',
+        data: { message_id: 'm1', content: 'Hello.', finish_reason: 'stop' },
+      },
+    ]);
+    expect(state.messages[0].dishes).toBeUndefined();
+    const empty = reduceAll([runStart(), endWithDishes('m1', [])]);
+    expect(empty.messages[0].dishes).toBeUndefined();
+  });
+
+  it('drops malformed cards and ignores a non-array field', () => {
+    const malformed = [null, 'junk', { name: 'No id' }, { dish_id: 'D2' }, card('D3')];
+    const state = reduceAll([runStart(), endWithDishes('m1', malformed)]);
+    expect(state.messages[0].dishes).toHaveLength(1);
+    expect(state.messages[0].dishes?.[0].dish_id).toBe('D3');
+    const nonArray = reduceAll([runStart(), endWithDishes('m1', 'nope')]);
+    expect(nonArray.messages[0].dishes).toBeUndefined();
+  });
+});
+

@@ -15,65 +15,121 @@ import {
   type ReactNode,
 } from 'react';
 import { authApi } from '../api/endpoints';
-import { getToken, setToken } from '../api/http';
+import { getToken, setToken, toApiError } from '../api/http';
 import type {
+  EvalTokenRequest,
   LoginRequest,
   ProfileResponse,
   ProfileUpdateRequest,
   SignupRequest,
 } from '../types';
 
-type AuthStatus = 'anonymous' | 'authenticated' | 'restoring';
+type AuthStatus = 'anonymous' | 'authenticated' | 'restoring' | 'unreachable';
 
 interface AuthContextValue {
   status: AuthStatus;
   profile: ProfileResponse | null;
+  /** Persona label for a one-click practice account, null for real signups. */
+  demoName: string | null;
   login: (body: LoginRequest) => Promise<void>;
   signup: (body: SignupRequest) => Promise<void>;
+  loginDemo: (body: EvalTokenRequest, label: string) => Promise<void>;
   logout: () => void;
   saveProfile: (body: ProfileUpdateRequest) => Promise<void>;
+  /** Re-run the session restore after an 'unreachable' answer. */
+  retryRestore: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+// The persona label lives in sessionStorage so a reload keeps it, and dies
+// with the tab like the account itself is meant to.
+const DEMO_NAME_KEY = 'twiggy.demoName';
+
+function storedDemoName(): string | null {
+  try {
+    return sessionStorage.getItem(DEMO_NAME_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function storeDemoName(label: string | null): void {
+  try {
+    if (label) {
+      sessionStorage.setItem(DEMO_NAME_KEY, label);
+    } else {
+      sessionStorage.removeItem(DEMO_NAME_KEY);
+    }
+  } catch {
+    // Storage blocked: the label is simply not kept across reloads.
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>(() =>
     getToken() ? 'restoring' : 'anonymous',
   );
   const [profile, setProfile] = useState<ProfileResponse | null>(null);
+  const [demoName, setDemoName] = useState<string | null>(null);
+  const [restoreNonce, setRestoreNonce] = useState(0);
 
-  // Session restore, mount only: a stored token is validated against /me.
+  // Session restore: a stored token is validated against /me. A 401 or 403
+  // means the token is genuinely rejected and the session clears; a network
+  // failure, timeout or 5xx means the server is unreachable, so the token is
+  // KEPT and the status becomes 'unreachable' with a manual retry. The old
+  // behavior cleared the token on any failure, which logged the user out
+  // whenever the backend restarted mid-session and took the transcript down
+  // with it.
   useEffect(() => {
     if (status !== 'restoring') {
       return;
     }
     let cancelled = false;
     authApi
-      .me()
+      .me(AbortSignal.timeout(10000))
       .then((me) => {
         if (!cancelled) {
           setProfile(me);
+          // A practice account keeps its persona label across a reload; a real
+          // account never shows one even if a stale label lingers in storage.
+          setDemoName(me.source === 'eval' ? storedDemoName() : null);
           setStatus('authenticated');
         }
       })
-      .catch(() => {
-        if (!cancelled) {
+      .catch((cause: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        const httpStatus = toApiError(cause).status;
+        if (httpStatus === 401 || httpStatus === 403) {
           setToken(null);
           setProfile(null);
+          setDemoName(null);
+          storeDemoName(null);
           setStatus('anonymous');
+          return;
         }
+        setStatus('unreachable');
       });
     return () => {
       cancelled = true;
     };
-    // Mount-only restore; later status changes come from login/logout.
+    // Re-runs when retryRestore bumps the nonce; status is read per run.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoreNonce]);
+
+  const retryRestore = useCallback(() => {
+    setStatus((current) => (current === 'unreachable' ? 'restoring' : current));
+    setRestoreNonce((nonce) => nonce + 1);
   }, []);
 
   const login = useCallback(async (body: LoginRequest) => {
     const response = await authApi.login(body);
     setToken(response.token);
     setProfile(await authApi.me());
+    setDemoName(null);
+    storeDemoName(null);
     setStatus('authenticated');
   }, []);
 
@@ -81,12 +137,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const response = await authApi.signup(body);
     setToken(response.token);
     setProfile(await authApi.me());
+    setDemoName(null);
+    storeDemoName(null);
+    setStatus('authenticated');
+  }, []);
+
+  // One-click practice account: mint a fresh eval user with the persona's
+  // profile, then enter the app exactly like a login would.
+  const loginDemo = useCallback(async (body: EvalTokenRequest, label: string) => {
+    const response = await authApi.evalToken(body);
+    setToken(response.token);
+    const me = await authApi.me();
+    setProfile(me);
+    setDemoName(me.source === 'eval' ? label : null);
+    storeDemoName(me.source === 'eval' ? label : null);
     setStatus('authenticated');
   }, []);
 
   const logout = useCallback(() => {
     setToken(null);
     setProfile(null);
+    setDemoName(null);
+    storeDemoName(null);
     setStatus('anonymous');
   }, []);
 
@@ -98,12 +170,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       status,
       profile,
+      demoName,
       login,
       signup,
+      loginDemo,
       logout,
       saveProfile,
+      retryRestore,
     }),
-    [status, profile, login, signup, logout, saveProfile],
+    [status, profile, demoName, login, signup, loginDemo, logout, saveProfile, retryRestore],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

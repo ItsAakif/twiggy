@@ -36,6 +36,7 @@ from app.core.errors import (
 )
 from app.core.eval_token import router as eval_token_router
 from app.core.llm_quota import calls_on, today_utc
+from app.core.status import router as status_router
 from app.core.logging import configure_logging, get_logger
 from app.mcp_server.server import MCP_PATH, mount_mcp
 
@@ -112,6 +113,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router)
     application.include_router(profile_router)
     application.include_router(eval_token_router)
+    application.include_router(status_router)
     # The assistant runs in this process over these same tools, so its stream is one
     # more router here rather than a second service.
     application.include_router(chat_router)

@@ -6,6 +6,7 @@ import type {
   ChatStreamEvent,
   ClarifyEvent,
   ConfirmRequestEvent,
+  DishCard,
   FinishReason,
   OrderPlacedEvent,
   OrderStatusEvent,
@@ -18,6 +19,22 @@ export interface ChatMessage {
   role: 'user' | 'genie';
   content: string;
   pending: boolean;
+  /** Suggestion cards attached to this answer, when the turn searched dishes. */
+  dishes?: DishCard[];
+}
+
+function cardDishes(raw: unknown): DishCard[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const dishes = raw.filter(
+    (dish): dish is DishCard =>
+      typeof dish === 'object' &&
+      dish !== null &&
+      typeof (dish as DishCard).dish_id === 'string' &&
+      typeof (dish as DishCard).name === 'string',
+  );
+  return dishes.length > 0 ? dishes.slice(0, 6) : undefined;
 }
 
 export interface ToolTraceEntry {
@@ -174,6 +191,7 @@ function reduceEvent(state: ChatState, event: ChatStreamEvent): ChatState {
     }
     case 'message.end': {
       const data = event.data;
+      const dishes = cardDishes(data.dishes);
       // Chips derive only from this final text; a non-choice answer clears any
       // previous suggestions because the detector returns an empty array.
       const suggestions = detectChoiceOptions(data.content);
@@ -185,7 +203,13 @@ function reduceEvent(state: ChatState, event: ChatStreamEvent): ChatState {
           ...state,
           messages: [
             ...state.messages,
-            { id: data.message_id, role: 'genie', content: data.content, pending: false },
+            {
+              id: data.message_id,
+              role: 'genie',
+              content: data.content,
+              pending: false,
+              dishes,
+            },
           ],
           suggestions,
         };
@@ -194,7 +218,12 @@ function reduceEvent(state: ChatState, event: ChatStreamEvent): ChatState {
         ...state,
         messages: state.messages.map((message) =>
           message.id === data.message_id && message.role === 'genie'
-            ? { ...message, content: data.content, pending: false }
+            ? {
+                ...message,
+                content: data.content,
+                pending: false,
+                dishes: dishes ?? message.dishes,
+              }
             : message,
         ),
         suggestions,

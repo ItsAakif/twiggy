@@ -7,10 +7,12 @@
 
 import { Mascot } from '../brand';
 import { FadeIn } from '../Motion';
-import type { ChatMessage } from '../../state/chatReducer';
+import type { ChatMessage, ToolTraceEntry } from '../../state/chatReducer';
 import { MessageBubble } from './MessageBubble';
 import { StreamingDots } from './StreamingDots';
+import { DishCards } from './DishCards';
 import { SuggestionChips } from './SuggestionChips';
+import { TraceTimeline } from './TraceTimeline';
 
 export interface MessageListProps {
   messages: ChatMessage[];
@@ -18,6 +20,9 @@ export interface MessageListProps {
   suggestions: string[];
   onPickSuggestion: (text: string) => void;
   userName?: string | null;
+  /** Current run's tool trace, rendered right after the last user message so
+   *  the calls read before the answer they produced, never after it. */
+  trace?: ToolTraceEntry[];
 }
 
 export function MessageList({
@@ -26,14 +31,16 @@ export function MessageList({
   suggestions,
   onPickSuggestion,
   userName,
+  trace,
 }: MessageListProps) {
   const lastGenieId =
     [...messages].reverse().find((message) => message.role === 'genie')?.id ?? null;
+  const lastUserIndex = messages.map((message) => message.role).lastIndexOf('user');
   const initial = (userName?.trim().charAt(0) || 'Y').toUpperCase();
 
   return (
     <>
-      {messages.map((message) => {
+      {messages.map((message, index) => {
         const isAgent = message.role === 'genie';
         const avatar = isAgent ? (
           <span
@@ -63,6 +70,9 @@ export function MessageList({
               avatar={avatar}
             >
               {isAgent ? <StreamingDots active={message.pending} /> : null}
+              {isAgent && message.dishes && message.dishes.length > 0 ? (
+                <DishCards dishes={message.dishes} />
+              ) : null}
               {message.id === lastGenieId && suggestions.length > 0 ? (
                 <SuggestionChips
                   options={suggestions}
@@ -71,6 +81,9 @@ export function MessageList({
                 />
               ) : null}
             </MessageBubble>
+            {index === lastUserIndex && trace && trace.length > 0 ? (
+              <TraceTimeline events={trace} />
+            ) : null}
           </FadeIn>
         );
       })}

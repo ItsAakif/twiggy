@@ -8,6 +8,7 @@ import type {
   CitiesResponse,
   ConfirmationView,
   DishSearchResponse,
+  EvalTokenRequest,
   HealthResponse,
   LoginRequest,
   MenuResponse,
@@ -17,6 +18,7 @@ import type {
   RestaurantHit,
   RestaurantSearchResponse,
   SignupRequest,
+  StatusResponse,
   TokenResponse,
 } from '../types';
 
@@ -25,9 +27,14 @@ export const authApi = {
     apiFetch<TokenResponse>(API_BASE, '/api/auth/signup', { method: 'POST', body }),
   login: (body: LoginRequest) =>
     apiFetch<TokenResponse>(API_BASE, '/api/auth/login', { method: 'POST', body }),
-  me: () => apiFetch<ProfileResponse>(API_BASE, '/api/auth/me'),
+  me: (signal?: AbortSignal) =>
+    apiFetch<ProfileResponse>(API_BASE, '/api/auth/me', { signal }),
   updateMe: (body: ProfileUpdateRequest) =>
     apiFetch<ProfileResponse>(API_BASE, '/api/auth/me', { method: 'PATCH', body }),
+  // One-click practice account: a fresh user with the posted profile, the
+  // same contract endpoint the evaluators' automated tests use.
+  evalToken: (body: EvalTokenRequest) =>
+    apiFetch<TokenResponse>(API_BASE, '/api/eval/token', { method: 'POST', body }),
 };
 
 export const catalogApi = {
@@ -70,6 +77,7 @@ export const cartApi = {
 // and the daily free-tier cap, straight from the health endpoint.
 export const systemApi = {
   health: () => apiFetch<HealthResponse>(API_BASE, '/api/health'),
+  status: () => apiFetch<StatusResponse>(API_BASE, '/api/status'),
 };
 
 export const ordersApi = {

@@ -8,14 +8,42 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/http';
 import { streamChatTurn } from '../api/chatStream';
-import type { ChatStreamEvent } from '../types';
+import { authApi } from '../api/endpoints';
+import type { ChatStreamEvent, ProfileResponse } from '../types';
 import { AuthProvider } from './auth';
 import { CartProvider } from './cart';
 import { ChatProvider, useChat } from './chat';
 
 vi.mock('../api/chatStream', () => ({ streamChatTurn: vi.fn() }));
 
+// Only authApi.me is mocked; every other endpoint stays real. The persistence
+// tests reload with a stored token, which is the real reload path: the session
+// restores through /me instead of starting anonymous.
+vi.mock('../api/endpoints', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/endpoints')>();
+  return {
+    ...actual,
+    authApi: { ...actual.authApi, me: vi.fn() },
+  };
+});
+
 const streamMock = vi.mocked(streamChatTurn);
+const meMock = vi.mocked(authApi.me);
+
+const PROFILE: ProfileResponse = {
+  email: null,
+  source: 'password',
+  display_name: 'Asha',
+  phone: null,
+  diet: 'veg',
+  allergens: [],
+  default_budget_inr: null,
+  address_line: null,
+  city: 'Delhi',
+  lat: 28.61,
+  lng: 77.21,
+  city_resolution: 'manual',
+};
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -42,6 +70,7 @@ function happyStream(onEvent: (event: ChatStreamEvent) => void): void {
 }
 
 let sendFn: ((text: string) => Promise<void>) | null = null;
+let resetFn: (() => void) | null = null;
 
 function ChatPane() {
   const { state } = useChat();
@@ -65,9 +94,10 @@ function ChatPane() {
 }
 
 function Harness() {
-  const { send } = useChat();
+  const { send, resetChat } = useChat();
   const [showPane, setShowPane] = useState(true);
   sendFn = send;
+  resetFn = resetChat;
   return (
     <div>
       <button data-testid="toggle" onClick={() => setShowPane((current) => !current)}>
@@ -86,11 +116,14 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   sendFn = null;
+  resetFn = null;
 });
 
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  sessionStorage.clear();
+  localStorage.clear();
   vi.clearAllMocks();
 });
 
@@ -353,5 +386,61 @@ describe('ChatProvider suggestion chips', () => {
       await sendFn?.('poha');
     });
     expect(text('suggestions')).toBe('');
+  });
+});
+
+describe('ChatProvider transcript persistence across reloads', () => {
+  // A reload happens with the token still stored, so the session restores
+  // through /me and the anonymous reset never fires.
+  beforeEach(() => {
+    localStorage.setItem('twiggy.token', 'jwt-1');
+    meMock.mockResolvedValue(PROFILE);
+  });
+
+  async function remountApp(): Promise<void> {
+    act(() => root.unmount());
+    root = createRoot(container);
+    await renderApp();
+  }
+
+  it('restores the transcript and session id when the app remounts', async () => {
+    streamMock.mockImplementation(async ({ onEvent }) => {
+      happyStream(onEvent);
+    });
+    await renderApp();
+    await act(async () => {
+      await sendFn?.('hello');
+    });
+    expect(text('session')).toBe('s1');
+    expect(container.querySelectorAll('[data-testid="msg"]')).toHaveLength(2);
+
+    // A reload remounts the whole tree; the transcript must survive it.
+    await remountApp();
+    expect(text('session')).toBe('s1');
+    const messages = Array.from(container.querySelectorAll('[data-testid="msg"]')).map(
+      (element) => element.textContent,
+    );
+    expect(messages).toEqual(['hello', 'Hello from genie']);
+  });
+
+  it('clears the persisted transcript only when the user asks for a new chat', async () => {
+    streamMock.mockImplementation(async ({ onEvent }) => {
+      happyStream(onEvent);
+    });
+    await renderApp();
+    await act(async () => {
+      await sendFn?.('hello');
+    });
+    expect(sessionStorage.getItem('twiggy.chat')).not.toBeNull();
+
+    await act(async () => {
+      resetFn?.();
+    });
+    expect(sessionStorage.getItem('twiggy.chat')).toBeNull();
+    expect(container.querySelectorAll('[data-testid="msg"]')).toHaveLength(0);
+
+    await remountApp();
+    expect(container.querySelectorAll('[data-testid="msg"]')).toHaveLength(0);
+    expect(text('session')).toBe('none');
   });
 });

@@ -702,10 +702,20 @@ class TurnStream:
             # the message stream carries node-appended messages too. One writer per text
             # means one bubble, and an id that is always closed.
             identity = self.delta_message_id or f"{MESSAGE_ID_PREFIX}{uuid.uuid4().hex[:12]}"
-            self._emit(
-                "message.end",
-                {"message_id": identity, "content": content, "finish_reason": finish},
-            )
+            payload: dict[str, Any] = {
+                "message_id": identity,
+                "content": content,
+                "finish_reason": finish,
+            }
+            # Additive contract field: suggestion cards for the answer, captured
+            # from this turn's catalogue searches. Only the agent node speaks
+            # suggestions; preview/confirm bubbles must not grow dish cards.
+            if node == "agent" and self.turn.suggested_dishes:
+                payload["dishes"] = self.turn.suggested_dishes[:6]
+                # Each dish rides at most one bubble; later messages in the same
+                # turn would otherwise repeat the same cards.
+                self.turn.suggested_dishes.clear()
+            self._emit("message.end", payload)
             self.message_id = identity
             self.delta_message_id = None
 

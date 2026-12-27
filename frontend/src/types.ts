@@ -326,10 +326,21 @@ export interface MessageDeltaEvent {
   delta: string;
 }
 
+export interface DishCard {
+  dish_id: string;
+  name: string;
+  restaurant_name: string;
+  price_inr: number;
+  veg_type: VegType;
+  spice_level: number;
+}
+
 export interface MessageEndEvent {
   message_id: string;
   content: string;
   finish_reason: string;
+  /** Additive: suggestion cards captured from the turn's catalogue searches. */
+  dishes?: DishCard[];
 }
 
 export interface ToolStartEvent {
@@ -474,4 +485,43 @@ export interface HealthResponse {
   /** This deployment's own tally of provider requests since UTC midnight;
    *  null on the degraded answer when the database is unreachable. */
   llm_calls_today: number | null;
+}
+
+// One-click practice accounts: the profile POSTed to /api/eval/token, the
+// contract endpoint that creates a fresh user and returns its bearer token.
+export interface EvalTokenRequest {
+  diet: string;
+  allergens: string[];
+  city: string;
+  budget: number;
+}
+
+// Public deployment facts from GET /api/status. Every number comes from the
+// live database, the tool registry or the runner-written eval report.
+export interface StatusResponse {
+  status: string;
+  version: string;
+  server_started_at: string;
+  database: { engine: string; status: string };
+  llm: {
+    provider: string;
+    model: string;
+    key_plan: string;
+    daily_free_cap: number;
+    calls_today: number | null;
+  };
+  catalogue?: { restaurants: number; dishes: number; cities: string[] };
+  mcp?: { path: string; tools: string[] };
+  evals?: {
+    source: string;
+    git_revision?: string;
+    finished_utc?: string;
+    intents_completed?: number;
+    intents_passed?: number;
+    task_success_rate?: number;
+    constraint_violations?: number;
+    latency_p50_ms?: number;
+    latency_p95_ms?: number;
+    avg_tool_calls?: number;
+  };
 }

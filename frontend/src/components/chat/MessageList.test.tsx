@@ -8,8 +8,14 @@
 import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatMessage } from '../../state/chatReducer';
+import type { ChatMessage, ToolTraceEntry } from '../../state/chatReducer';
 import { MessageList } from './MessageList';
+
+// DishCards reads the cart store for its Add button; these tests pin the list,
+// not the cart, so the store is mocked the same way DishCards.test.tsx mocks it.
+vi.mock('../../state/cart', () => ({
+  useCart: () => ({ addItem: vi.fn() }),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -57,6 +63,7 @@ function renderList(
     suggestions?: string[];
     onPickSuggestion?: (text: string) => void;
     userName?: string | null;
+    trace?: ToolTraceEntry[];
   } = {},
 ): Promise<void> {
   const {
@@ -64,6 +71,7 @@ function renderList(
     suggestions = [],
     onPickSuggestion = () => {},
     userName = null,
+    trace,
   } = overrides;
   return render(
     <MessageList
@@ -72,6 +80,7 @@ function renderList(
       suggestions={suggestions}
       onPickSuggestion={onPickSuggestion}
       userName={userName}
+      trace={trace}
     />,
   );
 }
@@ -154,5 +163,82 @@ describe('MessageList suggestion chips', () => {
       chip.click();
     });
     expect(onPickSuggestion).toHaveBeenCalledWith('Alpha');
+  });
+});
+
+describe('MessageList dish suggestion cards', () => {
+  const dishes = [
+    {
+      dish_id: 'D1',
+      name: 'Mysore Masala Dosa',
+      restaurant_name: 'Test Kitchen',
+      price_inr: 343,
+      veg_type: 'veg' as const,
+      spice_level: 2,
+    },
+  ];
+
+  it('renders the cards under a genie answer that carries dishes', async () => {
+    await renderList([msg({ id: 'g1', content: 'Try these', dishes })]);
+    const list = container.querySelector('[aria-label="Suggested dishes"]');
+    expect(list).not.toBeNull();
+    expect(list?.textContent).toContain('Mysore Masala Dosa');
+    expect(list?.textContent).toContain('Test Kitchen · ₹343');
+  });
+
+  it('renders no cards for a plain answer or a user message', async () => {
+    await renderList([
+      msg({ id: 'g1', content: 'Hello' }),
+      msg({ id: 'u1', role: 'user', content: 'hi', dishes }),
+    ]);
+    expect(container.querySelector('[aria-label="Suggested dishes"]')).toBeNull();
+  });
+});
+
+describe('MessageList tool trace position', () => {
+  const trace = [
+    {
+      toolCallId: 'c1',
+      name: 'search_restaurants',
+      status: 'ok' as const,
+      summary: '10 restaurants, 10 dishes',
+      durationMs: 120,
+      errorCode: null,
+      resultBrief: null,
+      args: {},
+    },
+  ];
+
+  it('renders the trace after the last user message, before the answer it produced', async () => {
+    await renderList(
+      [
+        msg({ id: 'u1', role: 'user', content: 'find dosa' }),
+        msg({ id: 'g1', content: 'Try the dosa' }),
+      ],
+      { trace },
+    );
+    const html = container.innerHTML;
+    const userAt = html.indexOf('find dosa');
+    const traceAt = html.indexOf('Tool call trace');
+    const answerAt = html.indexOf('Try the dosa');
+    expect(traceAt).toBeGreaterThan(userAt);
+    expect(answerAt).toBeGreaterThan(traceAt);
+  });
+
+  it('renders the trace at the bottom while the answer is still streaming', async () => {
+    await renderList(
+      [
+        msg({ id: 'g0', content: 'Earlier answer' }),
+        msg({ id: 'u2', role: 'user', content: 'and now pizza' }),
+      ],
+      { trace },
+    );
+    const html = container.innerHTML;
+    expect(html.indexOf('Tool call trace')).toBeGreaterThan(html.indexOf('and now pizza'));
+  });
+
+  it('renders no trace section without trace entries', async () => {
+    await renderList([msg({ id: 'u1', role: 'user', content: 'hi' })], { trace: [] });
+    expect(container.querySelector('[aria-label="Tool call trace"]')).toBeNull();
   });
 });

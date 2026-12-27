@@ -10,14 +10,19 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const auth = vi.hoisted(() => ({ status: 'anonymous' as string }));
+const auth = vi.hoisted(() => ({
+  status: 'anonymous' as string,
+  loginDemo: vi.fn(),
+}));
 
 vi.mock('../state/auth', () => ({
   useAuth: () => ({
     status: auth.status,
     profile: null,
+    demoName: null,
     login: vi.fn(),
     signup: vi.fn(),
+    loginDemo: auth.loginDemo,
     logout: vi.fn(),
     saveProfile: vi.fn(),
   }),
@@ -32,6 +37,8 @@ let root: Root;
 
 beforeEach(() => {
   auth.status = 'anonymous';
+  auth.loginDemo.mockReset();
+  auth.loginDemo.mockResolvedValue(undefined);
   window.history.replaceState({}, '', '/');
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -42,6 +49,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   window.history.replaceState({}, '', '/');
+  sessionStorage.clear();
 });
 
 function renderLanding(): void {
@@ -94,6 +102,10 @@ describe('landing page content', () => {
       'Simulation only',
       'Conversational ordering',
       'You approve every order',
+      // The competing submission's distinctive wording stays out too.
+      'Try it in one click',
+      'throwaway account',
+      'MCP playground',
     ]) {
       expect(text).not.toContain(phrase);
     }
@@ -110,15 +122,34 @@ describe('landing page content', () => {
     }
   });
 
-  it('layers the decorative silk wash behind the page, inert and hidden', () => {
+  it('styles the request cards as centered glass cards', () => {
     renderLanding();
-    const layer = container.querySelector('.silk-container');
-    expect(layer).not.toBeNull();
-    const wrapper = layer?.parentElement;
-    expect(wrapper?.getAttribute('aria-hidden')).toBe('true');
-    expect(wrapper?.className).toContain('pointer-events-none');
-    expect(wrapper?.className).toContain('-z-10');
-    expect(layer?.querySelector('canvas.silk-canvas')).not.toBeNull();
+    const cards = Array.from(container.querySelectorAll('button')).filter(
+      (button) => button.textContent?.includes('→'),
+    );
+    expect(cards).toHaveLength(5);
+    for (const card of cards) {
+      expect(card.className).toContain('items-center');
+      expect(card.className).toContain('text-center');
+      const pane = card.parentElement;
+      expect(pane?.className).toContain('request-card');
+      const icon = card.querySelector('svg');
+      expect(icon?.getAttribute('width')).toBe('32');
+    }
+  });
+
+  it('backs the page with the sky image and glass panes, no silk', () => {
+    renderLanding();
+    const sky = container.querySelector('img[src*="sky"]');
+    expect(sky).not.toBeNull();
+    expect(sky?.getAttribute('aria-hidden')).toBe('true');
+    expect(sky?.getAttribute('alt')).toBe('');
+    expect(sky?.className).toContain('object-cover');
+    expect(sky?.className).toContain('-z-10');
+    expect(sky?.className).toContain('opacity-85');
+    expect(container.querySelector('.silk-container')).toBeNull();
+    expect(container.querySelector('.hero-card')).not.toBeNull();
+    expect(container.querySelectorAll('.request-card')).toHaveLength(5);
   });
 });
 
@@ -135,10 +166,27 @@ describe('landing page routing', () => {
     expect(window.location.pathname).toBe('/auth');
   });
 
-  it('sends a request card click to /auth for an anonymous visitor', () => {
+  it('sends a request card click to /auth carrying its exact words', () => {
     renderLanding();
     clickButton('Surprise me');
     expect(window.location.pathname).toBe('/auth');
+    expect(sessionStorage.getItem('twiggy.pendingAsk')).toBe('Surprise me');
+    sessionStorage.clear();
+  });
+
+  it('carries the card words to /app for an authenticated visitor', () => {
+    auth.status = 'authenticated';
+    renderLanding();
+    clickButton('Dosa, idli and vada');
+    expect(window.location.pathname).toBe('/app');
+    expect(sessionStorage.getItem('twiggy.pendingAsk')).toBe('Dosa, idli and vada');
+    sessionStorage.clear();
+  });
+
+  it('does not store a pending ask from the plain hero button', () => {
+    renderLanding();
+    clickButton('Chat with Genie');
+    expect(sessionStorage.getItem('twiggy.pendingAsk')).toBeNull();
   });
 
   it('offers Open app and routes to /app when authenticated', () => {
@@ -150,5 +198,57 @@ describe('landing page routing', () => {
     expect(text).not.toContain('First time here?');
     clickButton('Chat with Genie');
     expect(window.location.pathname).toBe('/app');
+  });
+});
+
+describe('one-click practice accounts', () => {
+  async function clickAsync(label: string): Promise<void> {
+    const button = Array.from(container.querySelectorAll('button')).find(
+      (candidate) => candidate.textContent?.includes(label),
+    );
+    expect(button).toBeDefined();
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+  }
+
+  it('renders the four personas with their profiles', () => {
+    renderLanding();
+    const text = container.textContent ?? '';
+    expect(text).toContain('Skip the signup');
+    for (const name of ['Riya', 'Kabir', 'Sana', 'Dev']) {
+      expect(text).toContain(name);
+      expect(text).toContain(`Try as ${name}`);
+    }
+    expect(text).toContain('Vegetarian, allergic to dairy, Chennai, ₹400 budget');
+    expect(text).toContain('Jain (no onion, garlic or root vegetables), Delhi, ₹600 budget');
+    expect(text).toContain('Non-vegetarian, avoids shellfish, Mumbai, ₹1,500 budget');
+    expect(text).toContain('Eggetarian, allergic to gluten, Pune, ₹350 budget');
+  });
+
+  it('mints the persona profile and enters the app on click', async () => {
+    renderLanding();
+    await clickAsync('Try as Kabir');
+    expect(auth.loginDemo).toHaveBeenCalledWith(
+      { diet: 'jain', allergens: [], city: 'Delhi', budget: 600 },
+      'Kabir',
+    );
+    expect(window.location.pathname).toBe('/app');
+  });
+
+  it('shows an honest alert and stays put when the mint fails', async () => {
+    auth.loginDemo.mockRejectedValue(new Error('network down'));
+    renderLanding();
+    await clickAsync('Try as Riya');
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('Could not create the practice account');
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('links to the status page from the footer, carrying the origin', () => {
+    renderLanding();
+    clickButton('System status');
+    expect(window.location.pathname).toBe('/status');
+    expect((window.history.state as { from?: string } | null)?.from).toBe('/');
   });
 });

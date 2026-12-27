@@ -23,8 +23,9 @@ import { LandingView } from './views/LandingView';
 import { MenuView } from './views/MenuView';
 import { OrdersView } from './views/OrdersView';
 import { ProfileView } from './views/ProfileView';
+import { StatusView } from './views/StatusView';
 import { formatInr } from './utils/money';
-import { navigate, usePath } from './utils/router';
+import { currentPath, navigate, usePath } from './utils/router';
 
 const PANEL_WIDTH_KEY = 'twiggy.panelWidth';
 const PANEL_MIN = 300;
@@ -60,8 +61,22 @@ function RestoringScreen() {
   );
 }
 
+function UnreachableScreen() {
+  const { retryRestore } = useAuth();
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-8 text-center">
+      <p role="alert" className="text-sm text-[var(--text)]">
+        Cannot reach the server right now. Your session and your chat are kept.
+      </p>
+      <Button variant="primary" onClick={retryRestore}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
 function AuthenticatedApp() {
-  const { profile, logout } = useAuth();
+  const { profile, logout, demoName } = useAuth();
   const { cart } = useCart();
   const [view, setView] = useState<View>('chat');
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -88,6 +103,22 @@ function AuthenticatedApp() {
         city: profile.city,
         budget: profile.default_budget_inr,
       }}
+      demoName={demoName}
+      navExtra={
+        <button
+          type="button"
+          onClick={() => navigate('/status', { from: currentPath() })}
+          className={[
+            'flex min-h-11 w-full items-center justify-start',
+            'rounded-[var(--radius-full)] border border-transparent px-4',
+            'text-sm font-medium text-[var(--text-muted)]',
+            'transition-colors hover:bg-[var(--surface-muted)]',
+            'focus-visible:outline-2 focus-visible:outline-[var(--brand-strong)]',
+          ].join(' ')}
+        >
+          Status
+        </button>
+      }
       footer={<UsageMeter />}
       actions={
         <>
@@ -167,8 +198,8 @@ function AuthenticatedApp() {
           onChange={setPanelWidth}
           onCommit={(next) => storeWidth(PANEL_WIDTH_KEY, next)}
           label="Resize cart panel"
-          className="hidden lg:block"
-          style={{ left: 'calc(100% - var(--panel-width) - 4px)' }}
+          className="hidden md:block"
+          style={{ left: 'calc(100% - min(var(--panel-width), 34vw) - 4px)' }}
         />
       </div>
 
@@ -186,13 +217,13 @@ function RoutedApp() {
   // would race the popstate listener attachment (child effects run first)
   // and could leave a blank screen with a changed URL.
   let effective = path;
-  if (status !== 'restoring') {
+  if (status !== 'restoring' && status !== 'unreachable') {
     const authed = status === 'authenticated';
     if (path === '/app' && !authed) {
       effective = '/auth';
     } else if (path === '/auth' && authed) {
       effective = '/app';
-    } else if (path !== '/' && path !== '/auth' && path !== '/app') {
+    } else if (path !== '/' && path !== '/auth' && path !== '/app' && path !== '/status') {
       effective = '/';
     }
   }
@@ -206,6 +237,9 @@ function RoutedApp() {
   if (status === 'restoring') {
     return <RestoringScreen />;
   }
+  if (status === 'unreachable') {
+    return <UnreachableScreen />;
+  }
   const authed = status === 'authenticated';
 
   if (effective === '/app') {
@@ -213,6 +247,9 @@ function RoutedApp() {
   }
   if (effective === '/auth') {
     return authed ? null : <AuthView />;
+  }
+  if (effective === '/status') {
+    return <StatusView />;
   }
   return <LandingView />;
 }

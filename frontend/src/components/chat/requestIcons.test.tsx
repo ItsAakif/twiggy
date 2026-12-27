@@ -69,6 +69,21 @@ describe('RequestIcon', () => {
     expect(appCss).toMatch(/\.duotone-stroke-a\s*\{\s*stroke:\s*var\(--brand\)/);
   });
 
+  it('scales with the size prop and defaults to 20', () => {
+    act(() => {
+      root.render(
+        <>
+          <RequestIcon name="gift" />
+          <RequestIcon name="gift" size={32} />
+        </>,
+      );
+    });
+    const svgs = container.querySelectorAll('svg');
+    expect(svgs[0].getAttribute('width')).toBe('20');
+    expect(svgs[1].getAttribute('width')).toBe('32');
+    expect(svgs[1].getAttribute('height')).toBe('32');
+  });
+
   it('namespaces mask ids so repeated icons never collide', () => {
     render(['wallet', 'wallet', 'leafOff', 'leafOff']);
     const ids = Array.from(container.querySelectorAll('[id]')).map((el) =>

@@ -4,7 +4,7 @@
    the existing cart actions with the same arguments as before, the review and
    place flow runs against the orders API with the second confirmation above
    the threshold, the empty state shows the empty-cart illustration, and the
-   sheet closes on Escape and stays inert while closed below lg. */
+   sheet closes on Escape and stays inert while closed below md. */
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -44,10 +44,10 @@ vi.mock('../api/endpoints', () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function stubMatchMedia(options: { belowLg?: boolean } = {}): void {
-  const { belowLg = false } = options;
+function stubMatchMedia(options: { belowMd?: boolean } = {}): void {
+  const { belowMd = false } = options;
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-    matches: query.includes('1023') ? belowLg : query.includes('prefers-reduced-motion'),
+    matches: query.includes('767') ? belowMd : query.includes('prefers-reduced-motion'),
     media: query,
     onchange: null,
     addEventListener: vi.fn(),
@@ -162,7 +162,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
-  stubMatchMedia({ belowLg: false });
+  stubMatchMedia({ belowMd: false });
   mocks.cart = makeCart();
   mocks.loading = false;
   mocks.error = null;
@@ -324,8 +324,8 @@ describe('CartPanel', () => {
     expect(mocks.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('closes on Escape below the lg breakpoint', async () => {
-    stubMatchMedia({ belowLg: true });
+  it('closes on Escape below the md breakpoint', async () => {
+    stubMatchMedia({ belowMd: true });
     const onClose = vi.fn();
     await renderPanel({ open: true, onClose });
     await act(async () => {
@@ -334,8 +334,8 @@ describe('CartPanel', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('is inert while closed below the lg breakpoint', async () => {
-    stubMatchMedia({ belowLg: true });
+  it('is inert while closed below the md breakpoint', async () => {
+    stubMatchMedia({ belowMd: true });
     await renderPanel({ open: false });
     const aside = container.querySelector('aside');
     expect(aside?.hasAttribute('inert')).toBe(true);
@@ -343,7 +343,7 @@ describe('CartPanel', () => {
   });
 
   it('stays live on desktop even when closed', async () => {
-    stubMatchMedia({ belowLg: false });
+    stubMatchMedia({ belowMd: false });
     await renderPanel({ open: false });
     const aside = container.querySelector('aside');
     expect(aside?.hasAttribute('inert')).toBe(false);
