@@ -49,7 +49,7 @@ export function MessageList({
             aria-hidden="true"
             className={[
               'flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
-              'bg-[var(--brand-strong)] text-sm font-bold text-[var(--color-on-action)]',
+              'bg-[var(--color-action)] text-sm font-bold text-[var(--color-on-action)]',
             ].join(' ')}
           >
             {initial}

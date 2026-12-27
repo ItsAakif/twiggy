@@ -7,9 +7,9 @@
   --color-brand: #fc8019; /* identity uses only: logo mark, active step fill */
   --color-on-brand: #282c3f; /* on brand fill, 5.41:1 */
   --color-brand-ink: #b84e00; /* orange text on light surfaces, 5.09:1 on white */
-  --color-action: #b84e00; /* primary button fill */
-  --color-action-hover: #9e4200;
-  --color-on-action: #ffffff; /* on action, 5.09:1 */
+  --color-action: #fc8019; /* primary fill: the same brand orange as the logo */
+  --color-action-hover: #f0780f; /* subtle darken, ink text stays 4.86:1 */
+  --color-on-action: #282c3f; /* ink on the brand orange, 5.41:1 */
   --color-rating: #1b7a4b;
   --color-on-rating: #ffffff; /* 5.34:1 */
   --color-surface: #ffffff;

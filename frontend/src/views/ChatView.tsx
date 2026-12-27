@@ -80,7 +80,15 @@ export function ChatView({ onViewOrders }: { onViewOrders: () => void }) {
   return (
     <section
       aria-label="Chat with Genie"
-      className="mx-auto flex max-w-[720px] flex-col gap-3"
+      className={[
+        'flex w-full flex-col gap-3',
+        // Full-screen chat: the column fills the viewport below the header so
+        // the input anchors at the bottom edge. The offsets subtract the 56px
+        // header and the app-main padding at each breakpoint (136px bottom
+        // padding on mobile clears the cart bar and bottom nav).
+        'h-[calc(100dvh-13rem)] md:h-[calc(100dvh-5.5rem)]',
+        'lg:h-[calc(100dvh-6.5rem)]',
+      ].join(' ')}
     >
       {isEmpty ? null : (
         <div className="flex">
@@ -98,7 +106,7 @@ export function ChatView({ onViewOrders }: { onViewOrders: () => void }) {
 
       <div
         ref={scrollRef}
-        className="flex max-h-[calc(100vh-300px)] min-h-[240px] flex-col gap-3 overflow-y-auto p-1"
+        className="flex min-h-[240px] flex-1 flex-col gap-3 overflow-y-auto p-1"
       >
         {isEmpty ? (
           <GreetingHero

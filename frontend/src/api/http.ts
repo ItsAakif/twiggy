@@ -1,6 +1,7 @@
 // HTTP layer for the Twiggy API. Two rules live here so no endpoint forgets them:
-// the bearer token comes from an in-memory holder (never storage), and every
-// non-2xx answer is mapped through the frozen error envelope
+// the bearer token comes from the holder below (mirrored to localStorage so a
+// page reload keeps the session, per the owner decision) and every non-2xx
+// answer is mapped through the frozen error envelope
 // {"error": {"code", "message", "details"}} into an ApiError.
 
 import type { ErrorEnvelope } from '../types';
@@ -8,16 +9,45 @@ import type { ErrorEnvelope } from '../types';
 export const API_BASE: string =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) || 'http://localhost:8000';
 
-// The web token lives in module memory only. A page reload signs the user out,
-// which is the owner decision for Round 2.
+// The web token lives in module memory and is mirrored to localStorage, so a
+// page reload restores the session instead of signing the user out. Storage
+// access is guarded: in non-browser runtimes (tests) the holder falls back to
+// memory only. localStorage is readable by any script on the page, so this
+// trades the old memory-only hardening for the persistence the owner asked
+// for; the token is still a short-lived bearer credential, never a password.
+export const TOKEN_STORAGE_KEY = 'twiggy.token';
+
 let memoryToken: string | null = null;
 
+function readStoredToken(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return null;
+    }
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
 export function getToken(): string | null {
-  return memoryToken;
+  return memoryToken ?? readStoredToken();
 }
 
 export function setToken(token: string | null): void {
   memoryToken = token;
+  try {
+    if (typeof localStorage === 'undefined') {
+      return;
+    }
+    if (token) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Storage blocked or full: the session stays memory-only for this tab.
+  }
 }
 
 export class ApiError extends Error {

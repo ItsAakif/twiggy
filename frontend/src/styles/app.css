@@ -19,6 +19,15 @@ body {
   line-height: 1.5;
   color: var(--color-ink);
   background-color: var(--color-surface-subtle);
+  /* Subtle page wash: white into the brand tint. The end stop sits past the
+     viewport bottom (130%) so the tint stays gentle, and the fixed attachment
+     keeps the gradient covering the screen while content scrolls. */
+  background-image: linear-gradient(
+    180deg,
+    var(--color-surface) 0%,
+    var(--color-surface-brand-tint) 130%
+  );
+  background-attachment: fixed;
 }
 
 #root {

@@ -1,7 +1,8 @@
 // Button primitive for the redesign. Variants map to tokens.css variables:
-// primary is the strong brand fill (AA with white text), secondary is a
-// surface fill with a control border, ghost is transparent brand text.
-// Every size keeps the 44px minimum target and a visible focus outline.
+// primary is the brand orange fill (the same #FC8019 as the logo) with ink
+// text (5.41:1, AA), secondary is a surface fill with a control border, ghost
+// is transparent brand-strong text. Every size keeps the 44px minimum target
+// and a visible focus outline.
 
 import { cva, type VariantProps } from 'class-variance-authority';
 import type { ButtonHTMLAttributes } from 'react';
@@ -17,7 +18,7 @@ const buttonStyles = cva(
   {
     variants: {
       variant: {
-        primary: 'bg-[var(--brand-strong)] text-[var(--color-on-action)]',
+        primary: 'bg-[var(--color-action)] text-[var(--color-on-action)]',
         secondary: [
           'border border-[var(--color-border-control)]',
           'bg-[var(--surface)] text-[var(--text)]',

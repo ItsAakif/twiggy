@@ -31,9 +31,9 @@ describe('Button', () => {
     expect(html).toContain('Save');
   });
 
-  it('primary uses the strong brand fill with on-action text', () => {
+  it('primary uses the brand orange action fill with on-action ink text', () => {
     const html = renderToStaticMarkup(<Button variant="primary">Pay</Button>);
-    expect(html).toContain('bg-[var(--brand-strong)]');
+    expect(html).toContain('bg-[var(--color-action)]');
     expect(html).toContain('text-[var(--color-on-action)]');
   });
 

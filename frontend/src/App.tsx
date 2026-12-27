@@ -46,6 +46,16 @@ function AuthenticatedApp() {
   const [menuId, setMenuId] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
 
+  // A stored token is being exchanged for the profile; show a quiet waiting
+  // state instead of flashing the login screen on every reload.
+  if (status === 'restoring') {
+    return (
+      <p className="p-8 text-center text-sm text-[var(--text-muted)]">
+        Restoring your session...
+      </p>
+    );
+  }
+
   if (status !== 'authenticated' || !profile) {
     return <AuthView />;
   }

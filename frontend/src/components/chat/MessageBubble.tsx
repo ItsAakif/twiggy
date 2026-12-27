@@ -25,7 +25,7 @@ export function MessageBubble({ role, text, avatar, children }: MessageBubblePro
         className={cn(
           'max-w-[85%] rounded-[var(--radius-xl)] px-4 py-3 shadow-[var(--shadow-1)]',
           isUser
-            ? 'bg-[var(--brand-strong)] text-[var(--color-on-action)]'
+            ? 'bg-[var(--color-action)] text-[var(--color-on-action)]'
             : 'border border-[var(--color-border)] bg-[var(--surface)] text-[var(--text)]',
         )}
       >

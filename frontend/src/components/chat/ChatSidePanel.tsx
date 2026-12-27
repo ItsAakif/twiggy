@@ -190,7 +190,7 @@ export function ChatSidePanel({
                   'min-h-11 rounded-[var(--radius-full)] px-4 text-sm font-medium',
                   'focus-visible:outline-2 focus-visible:outline-[var(--brand-strong)]',
                   selected
-                    ? 'bg-[var(--brand-strong)] text-[var(--color-on-action)]'
+                    ? 'bg-[var(--color-action)] text-[var(--color-on-action)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]',
                 )}
               >
