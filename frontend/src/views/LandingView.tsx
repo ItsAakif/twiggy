@@ -36,24 +36,25 @@ export function LandingView() {
           through the canvas alpha; without WebGL the layer renders nothing and
           the gradient alone remains. Decorative and inert. */}
       <div
-        className="pointer-events-none fixed inset-0 -z-10 opacity-50"
+        className="pointer-events-none fixed inset-0 -z-10 opacity-80"
         aria-hidden="true"
       >
         <Silk
           lightMode
-          color="#F5D9BC"
+          color="#F3D3AC"
           sheenColor="#FFFFFF"
-          speed={1.5}
-          scale={0.9}
-          noiseIntensity={0.4}
-          sheen={0.22}
-          depth={0.2}
-          glow={0.1}
-          ripple={0.5}
-          wave={0.6}
-          fade={0.45}
-          mouseInteraction={false}
-          clickRipple={false}
+          speed={2.5}
+          scale={1}
+          noiseIntensity={0.5}
+          sheen={0.4}
+          depth={0.35}
+          glow={0.15}
+          ripple={0.8}
+          wave={0.8}
+          fade={0.35}
+          mouseInteraction
+          interactionStrength={0.6}
+          clickRipple
         />
       </div>
       <header
@@ -153,7 +154,7 @@ export function LandingView() {
         className={[
           'mt-auto flex flex-wrap items-center justify-between gap-3',
           'border-t border-[var(--color-border)] pt-4',
-          'text-xs text-[var(--text-muted)]',
+          'text-xs text-[var(--text)]',
         ].join(' ')}
       >
         <div className="flex flex-wrap gap-4">
