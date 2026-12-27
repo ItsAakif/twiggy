@@ -12,6 +12,7 @@ import emptyOrdersRaw from '../assets/illustrations/empty-orders.svg?raw';
 import errorRaw from '../assets/illustrations/error.svg?raw';
 import noResultsRaw from '../assets/illustrations/no-results.svg?raw';
 import orderTrackingRaw from '../assets/illustrations/order-tracking.svg?raw';
+import plateRaw from '../assets/illustrations/plate.svg?raw';
 import successRaw from '../assets/illustrations/success.svg?raw';
 import readmeRaw from '../assets/illustrations/README.md?raw';
 import { Illustration, type IllustrationName } from './Illustration';
@@ -25,6 +26,7 @@ const SCENES: { name: IllustrationName; raw: string }[] = [
   { name: 'no-results', raw: noResultsRaw },
   { name: 'order-tracking', raw: orderTrackingRaw },
   { name: 'success', raw: successRaw },
+  { name: 'plate', raw: plateRaw },
 ];
 
 describe('illustration assets', () => {

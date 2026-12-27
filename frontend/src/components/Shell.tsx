@@ -198,7 +198,12 @@ export function Shell({
               'bg-[var(--surface)] p-4',
             ].join(' ')}
           >
-            <div className="flex items-center gap-2 px-1">
+            <div
+              className={[
+                'flex items-center gap-2 px-1 pb-4',
+                'border-b border-[var(--color-border)]',
+              ].join(' ')}
+            >
               <LogoMark size={32} title="Twiggy" />
               <Wordmark withGenie={activeView === 'chat'} className="text-lg" />
             </div>

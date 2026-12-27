@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-/* Landing page pins: the brand wordmark, the ink hero with the mascot, the
-   request cards, the honest footer, and the routing of every call to action
-   (anonymous visitors go to /auth, authenticated ones to /app). Auth state is
-   mocked through a mutable status; the router is the real one. */
+/* Landing page pins: the brand wordmark, the ink hero with the hand-drawn
+   plate scene, the icon request cards, the honest footer, and the routing of
+   every call to action (anonymous visitors go to /auth, authenticated ones to
+   /app). Auth state is mocked through a mutable status; the router is real.
+   The copy pins also guard resemblance: the reference page's phrases must
+   not appear. */
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -59,29 +61,53 @@ function clickButton(label: string): void {
 }
 
 describe('landing page content', () => {
-  it('renders the brand, the hero, the request cards and the honest footer', () => {
+  it('renders the brand, the hero, the plate, the cards and the honest footer', () => {
     renderLanding();
     const text = container.textContent ?? '';
     expect(text).toContain('Twiggy');
-    expect(text).toContain('Your next meal');
-    expect(text).toContain('in your words.');
-    expect(text).toContain('Start Ordering');
-    expect(text).toContain('Try a request');
+    expect(text).toContain('Ask for dinner.');
+    expect(text).toContain('Get dinner.');
+    expect(text).toContain('Chat with Genie');
+    expect(text).toContain('Things you can ask');
     expect(text).toContain('Surprise me');
     expect(text).toContain('A full meal under ₹300');
-    expect(text).toContain('You approve every order');
-    expect(text).toContain('Simulation only · No payments or deliveries');
+    expect(text).toContain('Nothing ordered without your yes');
+    expect(text).toContain('Practice mode · No real orders or payments');
     // No voice claim until speech-to-text actually ships.
     expect(text).not.toContain('Speak or type');
-    expect(container.querySelectorAll('svg').length).toBeGreaterThan(0);
+    const plate = Array.from(container.querySelectorAll('img')).find((img) =>
+      img.getAttribute('src')?.includes('plate'),
+    );
+    expect(plate).toBeDefined();
+    expect(plate?.getAttribute('alt')).toContain('naan');
   });
 
-  it('renders five request cards', () => {
+  it('does not resemble the reference page wording', () => {
+    renderLanding();
+    const text = container.textContent ?? '';
+    for (const phrase of [
+      'Your next meal',
+      'in your words',
+      'Start Ordering',
+      'Try a request',
+      'Create an account',
+      'Simulation only',
+      'Conversational ordering',
+      'You approve every order',
+    ]) {
+      expect(text).not.toContain(phrase);
+    }
+  });
+
+  it('renders five request cards, each with an icon', () => {
     renderLanding();
     const cards = Array.from(container.querySelectorAll('button')).filter(
       (button) => button.textContent?.includes('→'),
     );
     expect(cards).toHaveLength(5);
+    for (const card of cards) {
+      expect(card.querySelector('svg')).not.toBeNull();
+    }
   });
 });
 
@@ -89,8 +115,8 @@ describe('landing page routing', () => {
   it('sends an anonymous visitor to /auth from every call to action', () => {
     renderLanding();
     expect(container.textContent).toContain('Sign in');
-    expect(container.textContent).toContain('New here? Create an account');
-    clickButton('Start Ordering');
+    expect(container.textContent).toContain('First time here? Make an account');
+    clickButton('Chat with Genie');
     expect(window.location.pathname).toBe('/auth');
     window.history.replaceState({}, '', '/');
     renderLanding();
@@ -110,8 +136,8 @@ describe('landing page routing', () => {
     const text = container.textContent ?? '';
     expect(text).toContain('Open app');
     expect(text).not.toContain('Sign in');
-    expect(text).not.toContain('New here?');
-    clickButton('Start Ordering');
+    expect(text).not.toContain('First time here?');
+    clickButton('Chat with Genie');
     expect(window.location.pathname).toBe('/app');
   });
 });

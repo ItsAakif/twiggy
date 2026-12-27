@@ -89,8 +89,7 @@ describe('authenticated app shell', () => {
     // PROFILE has diet veg, city Delhi, and a null budget: two pills, no
     // budget pill, and no literal null text anywhere in the sidebar. The diet
     // pill is the single source now that the actions-slot hint span is gone;
-    // the cart toggle and Log out stay in the slot. The usage meter renders
-    // with zeroed totals and no caption while the health call fails offline.
+    // the cart toggle and Log out stay in the slot.
     const asideText = aside?.textContent ?? '';
     expect(asideText.split('Veg').length - 1).toBe(1);
     expect(aside?.querySelector('span.hint')).toBeNull();
@@ -99,8 +98,10 @@ describe('authenticated app shell', () => {
     expect(asideText).not.toContain('null');
     expect(asideText).toContain('Cart');
     expect(asideText).toContain('Log out');
-    expect(asideText).toContain('Context window');
-    expect(asideText).not.toContain('AI calls/day');
+    // The usage meter needs the health tally; offline it renders nothing
+    // rather than an invented number.
+    expect(asideText).not.toContain('Daily AI calls');
+    expect(asideText).not.toContain('calls left');
   });
 
   it('still switches views from the nav', async () => {

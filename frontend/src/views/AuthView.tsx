@@ -3,13 +3,14 @@
 // Signup collects the M1 profile fields (diet, allergens, city, budget,
 // address) that the guardrails read on every write.
 //
-// Redesign (owner reference image 3): split-screen layout with a dark ink
-// hero panel beside the form on desktop; below the md breakpoint the hero is
-// not rendered and the form takes the full width. A back-home link returns to
-// the landing page, the mode heading lives in this view as the h1, and a
-// successful login or signup navigates to /app. All state and submit handlers
-// are unchanged from the pre-redesign view; AuthForm and AuthHero are
-// presentational only.
+// Redesign (owner reference image 3 for structure only, own words): exactly
+// two full-bleed sections on desktop, the dark ink hero panel flush to the
+// left edge and the form column beside it with the card near the top; below
+// the md breakpoint the hero is not rendered and the form takes the full
+// width. A back-home link returns to the landing page, the mode heading lives
+// in this view as the h1, and a successful login or signup navigates to /app.
+// All state and submit handlers are unchanged from the pre-redesign view;
+// AuthForm and AuthHero are presentational only.
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { catalogApi } from '../api/endpoints';
@@ -93,13 +94,11 @@ export function AuthView() {
       <FadeIn>
         <div
           data-testid="auth-layout"
-          className={cn(
-            'mx-auto grid min-h-screen w-full max-w-6xl',
-            isDesktop && 'md:grid-cols-2',
-          )}
+          className={cn('grid min-h-screen w-full', isDesktop && 'md:grid-cols-2')}
         >
           {isDesktop ? <AuthHero /> : null}
-          <div className="flex flex-col justify-center gap-6 p-6 md:p-10">
+          <div className="flex flex-col justify-start gap-6 p-6 md:p-10 lg:pt-16">
+            <div className="mx-auto flex w-full max-w-md flex-col gap-6">
             <button
               type="button"
               className="min-h-11 self-start text-sm font-medium text-[var(--text-muted)] underline"
@@ -134,9 +133,7 @@ export function AuthView() {
               onBudgetChange={setBudget}
               onAddressLineChange={setAddressLine}
             />
-            <p className="text-center text-xs text-[var(--text-muted)]">
-              Practice ordering · No real payments or deliveries
-            </p>
+            </div>
           </div>
         </div>
       </FadeIn>

@@ -6,7 +6,17 @@
 // orange.
 
 import { SpotlightCard } from '../bits/SpotlightCard';
+import { RequestIcon, type RequestIconName } from './requestIcons';
 import type { Suggestion } from './suggestions';
+
+// One line icon per suggestion id, decorative beside the card text.
+const ICONS: Record<string, RequestIconName> = {
+  surprise: 'sparkle',
+  budget: 'tag',
+  south: 'bowl',
+  biryani: 'bowl',
+  spicy: 'flame',
+};
 
 export interface SuggestionCardsProps {
   suggestions: Suggestion[];
@@ -30,7 +40,11 @@ export function SuggestionCards({ suggestions, onPick }: SuggestionCardsProps) {
               'focus-visible:outline-2 focus-visible:outline-[var(--brand-strong)]',
             ].join(' ')}
           >
-            <span className="text-sm font-semibold text-[var(--text)]">
+            <span className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+              <RequestIcon
+                name={ICONS[suggestion.id] ?? 'sparkle'}
+                className="text-[var(--brand-strong)]"
+              />
               {suggestion.title}
             </span>
             <span className="text-xs text-[var(--text-muted)]">

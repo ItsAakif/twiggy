@@ -44,3 +44,10 @@ outside the brand family survives.
 License note: unDraw illustrations are free to use in commercial and
 non-commercial projects, and no attribution is required. See
 https://undraw.co/license for the full license text.
+
+## Original artwork
+
+`plate.svg` is not from unDraw: it was drawn for this project on the same
+brand palette (brand orange `#FC8019`, brand strong `#B84E00`, tints
+`#FDF0E7`/`#FFD9B8`, leaf `#3E7D1F`, ink `#282C3F`) and is original artwork
+of the Twiggy project, used on the landing page hero.

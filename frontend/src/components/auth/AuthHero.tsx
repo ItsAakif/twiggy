@@ -29,14 +29,15 @@ export function AuthHero({ className }: AuthHeroProps) {
       </div>
       <div className="flex flex-col gap-4">
         <p className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--brand)]">
-          Conversational ordering
+          Food ordering by chat
         </p>
         <p className="font-display text-4xl font-bold leading-tight">
-          Good food,{' '}
-          <span className="italic text-[var(--brand)]">your way.</span>
+          Tell Genie.{' '}
+          <span className="italic text-[var(--brand)]">Eat well.</span>
         </p>
         <p className="max-w-sm text-sm opacity-80">
-          Tell Genie what you are craving in English or Hinglish.
+          Type a craving in English or Hinglish. Diet and budget rules apply on
+          their own.
         </p>
       </div>
       <div className="flex justify-center">

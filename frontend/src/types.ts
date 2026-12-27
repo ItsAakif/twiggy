@@ -471,4 +471,7 @@ export interface HealthResponse {
   llm_model: string;
   llm_key_plan: string;
   llm_daily_free_cap: number;
+  /** This deployment's own tally of provider requests since UTC midnight;
+   *  null on the degraded answer when the database is unreachable. */
+  llm_calls_today: number | null;
 }

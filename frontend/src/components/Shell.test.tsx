@@ -139,6 +139,13 @@ describe('Shell sidebar', () => {
     expect(container.querySelector('aside')?.textContent).toContain('Log out');
   });
 
+  it('separates the logo section with a divider line', () => {
+    stubMatchMedia(false);
+    renderShell();
+    const logoRow = container.querySelector('aside')?.firstElementChild;
+    expect(logoRow?.className).toContain('border-b');
+  });
+
   it('renders the footer slot inside the sidebar on desktop', () => {
     stubMatchMedia(false);
     renderShell({ footer: <p>usage meter</p> });

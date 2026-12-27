@@ -49,10 +49,6 @@ export interface ChatState {
   placedOrder: OrderPlacedEvent | null;
   orderStatus: OrderStatusEvent | null;
   usage: UsageEvent | null;
-  // Running conversation totals, summed from every streamed usage event so the
-  // context meter shows real provider numbers for the whole session. Cleared
-  // only by a full reset (New chat), never by a new run within the session.
-  usageTotal: { input: number; output: number };
   streamError: { code: string; message: string; retryable: boolean } | null;
   streaming: boolean;
   finishReason: FinishReason | null;
@@ -69,7 +65,6 @@ export const initialChatState: ChatState = {
   placedOrder: null,
   orderStatus: null,
   usage: null,
-  usageTotal: { input: 0, output: 0 },
   streamError: null,
   streaming: false,
   finishReason: null,
@@ -274,14 +269,7 @@ function reduceEvent(state: ChatState, event: ChatStreamEvent): ChatState {
       return { ...state, orderStatus: data };
     }
     case 'usage':
-      return {
-        ...state,
-        usage: event.data,
-        usageTotal: {
-          input: state.usageTotal.input + event.data.input_tokens,
-          output: state.usageTotal.output + event.data.output_tokens,
-        },
-      };
+      return { ...state, usage: event.data };
     case 'error':
       return {
         ...state,

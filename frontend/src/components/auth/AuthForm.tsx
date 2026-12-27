@@ -181,6 +181,9 @@ export function AuthForm(props: AuthFormProps) {
         <p className="text-xs text-[var(--text-muted)]">
           You stay signed in on this device until you log out.
         </p>
+        <p className="text-center text-xs text-[var(--text-muted)]">
+          Practice mode · No real orders or payments
+        </p>
       </form>
     </Card>
   );

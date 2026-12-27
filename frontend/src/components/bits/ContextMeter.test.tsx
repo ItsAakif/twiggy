@@ -127,6 +127,11 @@ describe('ContextMeter', () => {
     expect(toggle().getAttribute('aria-label')).toContain('over limit');
   });
 
+  it('names a custom unit in the accessible name', () => {
+    renderMeter({ unit: 'calls', limit: 500, items: [{ label: 'Used', tokens: 123 }] });
+    expect(toggle().getAttribute('aria-label')).toContain('123 of 500 calls used');
+  });
+
   it('renders under reduced motion without animations', () => {
     motionState.reduced = true;
     renderMeter();

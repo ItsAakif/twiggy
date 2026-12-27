@@ -1,24 +1,27 @@
 // Public landing page at '/': the minimal marketing home the owner approved
-// (reference image 1) rebuilt on the Twiggy theme: ink hero card, brand
-// orange accents, the brand mascot in a tint circle, our own suggestion copy
-// and the brand wordmark. Every call to action routes through the hand-rolled
-// router: anonymous visitors go to /auth, authenticated ones to /app. Copy is
-// honest about what exists today: typing in English and Hinglish, diet and
-// allergen filters, and per-order approval; no voice claim until speech lands.
+// (reference image 1 for structure only) rebuilt on the Twiggy theme with its
+// own words so the page does not resemble the reference: ink hero card, a
+// hand-drawn plate scene in brand colors, line icons on the request cards and
+// an honest footer. Every call to action routes through the hand-rolled
+// router: anonymous visitors go to /auth, authenticated ones to /app. Copy
+// claims only what exists today: typing in English and Hinglish, diet and
+// allergen filters, and nothing ordered without an explicit yes.
 
-import { LogoMark, Mascot, Wordmark } from '../components/brand';
+import { Illustration } from '../components/Illustration';
+import { LogoMark, Wordmark } from '../components/brand';
+import { RequestIcon, type RequestIconName } from '../components/chat/requestIcons';
 import { Button } from '../components/primitives';
 import { useAuth } from '../state/auth';
 import { navigate } from '../utils/router';
 
 // Our own suggestion copy (mirrors the chat hero cards). Clicking a card only
 // navigates; nothing is sent to the backend from the landing page.
-const REQUESTS = [
-  'Surprise me',
-  'A full meal under ₹300',
-  'Dosa, idli and vada',
-  'Chaat, pakora and rolls',
-  'Something spicy without peanuts',
+const REQUESTS: { text: string; icon: RequestIconName }[] = [
+  { text: 'Surprise me', icon: 'sparkle' },
+  { text: 'A full meal under ₹300', icon: 'tag' },
+  { text: 'Dosa, idli and vada', icon: 'bowl' },
+  { text: 'Chaat, pakora and rolls', icon: 'flame' },
+  { text: 'Something spicy without peanuts', icon: 'leafSlash' },
 ];
 
 export function LandingView() {
@@ -53,19 +56,19 @@ export function LandingView() {
       >
         <div className="flex flex-col items-start gap-5">
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--brand)]">
-            Conversational ordering
+            Chat-first food ordering
           </p>
           <h1 className="font-display text-4xl font-bold leading-tight md:text-5xl">
-            Your next meal,{' '}
-            <span className="italic text-[var(--brand)]">in your words.</span>
+            Ask for dinner.{' '}
+            <span className="italic text-[var(--brand)]">Get dinner.</span>
           </h1>
           <p className="max-w-md text-sm opacity-80 md:text-base">
-            Type in English or Hinglish. Genie finds dishes that fit your diet
-            and budget. You review every order.
+            Type a craving, a budget or an ingredient to avoid. Genie searches
+            the full menu and never orders without your yes.
           </p>
           <div className="flex flex-wrap items-center gap-4">
             <Button variant="primary" size="lg" onClick={start}>
-              Start Ordering
+              Chat with Genie
             </Button>
             {authed ? null : (
               <button
@@ -73,31 +76,28 @@ export function LandingView() {
                 className="min-h-11 text-sm font-medium underline"
                 onClick={() => navigate('/auth')}
               >
-                New here? Create an account
+                First time here? Make an account
               </button>
             )}
           </div>
         </div>
         <div className="flex justify-center">
-          <div
-            className={[
-              'flex h-64 w-64 items-center justify-center rounded-full',
-              'bg-[var(--color-surface-brand-tint)] md:h-80 md:w-80',
-            ].join(' ')}
-          >
-            <Mascot expression="happy" size={220} title="Twiggy the Genie" />
-          </div>
+          <Illustration
+            name="plate"
+            title="A plate with naan, curry, rice and tomatoes"
+            className="w-64 md:w-80"
+          />
         </div>
       </section>
 
       <section className="flex flex-col gap-4">
         <h2 className="font-display text-2xl font-bold text-[var(--text)]">
-          Try a request
+          Things you can ask
         </h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          {REQUESTS.map((text) => (
+          {REQUESTS.map((request) => (
             <button
-              key={text}
+              key={request.text}
               type="button"
               onClick={start}
               className={[
@@ -107,10 +107,16 @@ export function LandingView() {
                 'transition-colors hover:border-[var(--brand)]',
               ].join(' ')}
             >
-              <span>{text}</span>
-              <span aria-hidden="true" className="self-end text-[var(--brand-strong)]">
-                →
+              <span className="flex w-full items-center justify-between">
+                <RequestIcon
+                  name={request.icon}
+                  className="text-[var(--brand-strong)]"
+                />
+                <span aria-hidden="true" className="text-[var(--brand-strong)]">
+                  →
+                </span>
               </span>
+              <span>{request.text}</span>
             </button>
           ))}
         </div>
@@ -126,9 +132,9 @@ export function LandingView() {
         <div className="flex flex-wrap gap-4">
           <span>English and Hinglish</span>
           <span>Diet and allergy filters</span>
-          <span>You approve every order</span>
+          <span>Nothing ordered without your yes</span>
         </div>
-        <span>Simulation only · No payments or deliveries</span>
+        <span>Practice mode · No real orders or payments</span>
       </footer>
     </div>
   );

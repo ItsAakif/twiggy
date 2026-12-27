@@ -7,6 +7,8 @@
 // 2. The 'use client' directive is removed; this is a Vite SPA, not Next.js.
 // 3. Authored lines are wrapped to the project 100-character rule; behavior
 //    and markup are unchanged.
+// 4. A unit prop (default 'tokens') names the counted thing in the reading and
+//    the accessible name, so the same dial can meter daily calls.
 // The component itself is unmodified logic: dial segments, expand/collapse,
 // hover/focus/pin selection, reduced-motion handling and the over-limit state.
 
@@ -36,6 +38,8 @@ export interface ContextMeterProps {
   surfaceColor?: string;
   className?: string;
   style?: CSSProperties;
+  /** Noun used in the reading and the accessible name, default 'tokens'. */
+  unit?: string;
 }
 
 const examples = [
@@ -64,6 +68,7 @@ export default function ContextMeter({
   color = 'light-dark(#18181b, #fafafa)',
   className = '',
   style,
+  unit = 'tokens',
 }: ContextMeterProps = {}) {
   const [open, setOpen] = useState(defaultOpen);
   const [hover, setHover] = useState(-1);
@@ -110,9 +115,9 @@ export default function ContextMeter({
   };
   const headline = chosen?.label ?? title;
   const caption = chosen
-    ? `${format(chosen.tokens)} tokens`
-    : `${format(total)} / ${format(max)} tokens`;
-  const toggleLabel = `${title}, ${format(total)} of ${format(max)} tokens used` +
+    ? `${format(chosen.tokens)} ${unit}`
+    : `${format(total)} / ${format(max)} ${unit}`;
+  const toggleLabel = `${title}, ${format(total)} of ${format(max)} ${unit} used` +
     (over ? ', over limit' : '');
   return (
     <div
@@ -307,7 +312,7 @@ export default function ContextMeter({
                   style={{ color: over ? 'var(--cm-alert)' : undefined }}
                 >
                   <span>{over ? 'Over limit' : 'Available'}</span>
-                  <span>{format(Math.abs(max - total))} tokens</span>
+                  <span>{format(Math.abs(max - total))} {unit}</span>
                 </div>
               )}
             </div>

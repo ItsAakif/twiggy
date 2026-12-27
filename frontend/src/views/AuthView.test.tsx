@@ -133,6 +133,14 @@ describe('split-screen layout', () => {
     expect(layout?.className).toContain('md:grid-cols-2');
   });
 
+  it('lays out exactly two full-bleed sections on desktop', async () => {
+    await renderView();
+    const layout = container.querySelector('[data-testid="auth-layout"]');
+    expect(layout?.className).toContain('md:grid-cols-2');
+    expect(layout?.className).not.toContain('max-w-6xl');
+    expect(layout?.className).not.toContain('mx-auto');
+  });
+
   it('hides the hero and lets the form take the full width below md', async () => {
     desktop = false;
     await renderView();
@@ -196,6 +204,7 @@ describe('auth form card', () => {
       'You stay signed in on this device until you log out.',
     );
     expect(container.textContent).not.toContain('memory only');
+    expect(container.textContent).toContain('Practice mode');
   });
 });
 

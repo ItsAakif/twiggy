@@ -72,9 +72,9 @@ describe('routing', () => {
   it('renders the landing page at / for an anonymous visitor', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
     await renderAt('/');
-    expect(container.textContent).toContain('Start Ordering');
-    expect(container.textContent).toContain('Try a request');
-    expect(container.textContent).toContain('Simulation only');
+    expect(container.textContent).toContain('Chat with Genie');
+    expect(container.textContent).toContain('Things you can ask');
+    expect(container.textContent).toContain('Practice mode');
     expect(container.textContent).toContain('Sign in');
     expect(container.textContent).not.toContain('Email');
   });
@@ -99,7 +99,7 @@ describe('routing', () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
     await renderAt('/no-such-page');
     expect(window.location.pathname).toBe('/');
-    expect(container.textContent).toContain('Start Ordering');
+    expect(container.textContent).toContain('Chat with Genie');
   });
 });
 

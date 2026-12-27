@@ -75,8 +75,9 @@ SOFTWARE.
   @hugeicons/core-free-icons) replaced with an inline SVG arrow so no new
   dependency was added, matching how this project builds its own icons; the
   'use client' directive removed (this is a Vite SPA, not Next.js); authored
-  lines wrapped to the project 100-character rule. Component logic and markup
-  are otherwise unmodified. `ContextMeter.css` is copied verbatim; the Twiggy
+  lines wrapped to the project 100-character rule; a unit prop (default
+  'tokens') added so the dial can meter daily calls. Component logic and
+  markup are otherwise unmodified. `ContextMeter.css` is copied verbatim; the Twiggy
   wrapper passes brand tokens through the color and surfaceColor props.
 
 The components are used inside this application only; they are not sold,

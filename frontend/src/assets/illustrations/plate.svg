@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <!-- Twiggy plate scene, original artwork drawn for this project on the brand
+       palette: brand orange, brand strong, tints, leaf green and ink. -->
+  <circle cx="200" cy="200" r="186" fill="#FDF0E7" stroke="#282C3F" stroke-width="5"/>
+  <circle cx="200" cy="200" r="142" fill="#FFFFFF" stroke="#E9E9EB" stroke-width="2"/>
+  <path d="M62 128 A150 150 0 0 1 138 62" fill="none" stroke="#FFFFFF"
+        stroke-width="7" stroke-linecap="round" opacity="0.8"/>
+  <!-- naan wedge, upper left -->
+  <path d="M95 155 C100 110 140 88 185 98 C205 104 212 128 198 150
+           C180 178 130 190 95 155 Z" fill="#FC8019"/>
+  <ellipse cx="140" cy="130" rx="10" ry="6" fill="#B84E00"/>
+  <ellipse cx="172" cy="152" rx="8" ry="5" fill="#B84E00"/>
+  <ellipse cx="124" cy="162" rx="7" ry="4" fill="#B84E00"/>
+  <!-- curry bowl, right -->
+  <circle cx="272" cy="148" r="46" fill="#B84E00"/>
+  <circle cx="272" cy="148" r="34" fill="#FC8019"/>
+  <path d="M252 132 A28 28 0 0 1 274 122" fill="none" stroke="#FFD9B8"
+        stroke-width="5" stroke-linecap="round"/>
+  <circle cx="262" cy="156" r="3" fill="#B84E00"/>
+  <circle cx="282" cy="162" r="3" fill="#B84E00"/>
+  <circle cx="276" cy="140" r="2.5" fill="#B84E00"/>
+  <!-- greens behind the bowl -->
+  <path d="M218 76 C238 58 264 62 272 82 C250 98 226 96 218 76 Z" fill="#3E7D1F"/>
+  <path d="M196 100 C210 82 234 80 244 96 C226 114 202 116 196 100 Z" fill="#3E7D1F"/>
+  <!-- rice mound, lower left -->
+  <path d="M95 262 C95 232 125 218 152 222 C182 226 196 246 192 268
+           C188 292 160 302 132 296 C108 291 95 282 95 262 Z"
+        fill="#FDF0E7" stroke="#D6D6E3" stroke-width="3"/>
+  <circle cx="125" cy="255" r="2.5" fill="#D6D6E3"/>
+  <circle cx="150" cy="245" r="2.5" fill="#D6D6E3"/>
+  <circle cx="170" cy="262" r="2.5" fill="#D6D6E3"/>
+  <circle cx="140" cy="278" r="2.5" fill="#D6D6E3"/>
+  <circle cx="115" cy="272" r="2.5" fill="#D6D6E3"/>
+  <!-- tomatoes, lower right -->
+  <circle cx="262" cy="272" r="22" fill="#FC8019" stroke="#B84E00" stroke-width="3"/>
+  <path d="M262 248 l3 6 7 -1 -5 5 5 5 -7 -1 -3 6 -3 -6 -7 1 5 -5 -5 -5 7 1 Z"
+        fill="#3E7D1F"/>
+  <circle cx="290" cy="285" r="16" fill="#FC8019" stroke="#B84E00" stroke-width="3"/>
+  <path d="M290 271 l2 4 5 -1 -4 4 4 4 -5 -1 -2 4 -2 -4 -5 1 4 -4 -4 -4 5 1 Z"
+        fill="#3E7D1F"/>
+</svg>

@@ -10,6 +10,7 @@ import emptyOrders from '../assets/illustrations/empty-orders.svg?url';
 import errorScene from '../assets/illustrations/error.svg?url';
 import noResults from '../assets/illustrations/no-results.svg?url';
 import orderTracking from '../assets/illustrations/order-tracking.svg?url';
+import plate from '../assets/illustrations/plate.svg?url';
 import success from '../assets/illustrations/success.svg?url';
 
 const SOURCES = {
@@ -21,6 +22,7 @@ const SOURCES = {
   'no-results': noResults,
   'order-tracking': orderTracking,
   success,
+  plate,
 } as const;
 
 export type IllustrationName = keyof typeof SOURCES;
