@@ -163,12 +163,14 @@ describe('one-click practice accounts', () => {
         <p>{`${status}:${demoName ?? 'no-demo'}`}</p>
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
+            // The harness swallows rejections; the rollback test asserts the
+            // state left behind, and LandingView catches errors in the app.
             void loginDemo(
               { diet: 'jain', allergens: [], city: 'Delhi', budget: 600 },
               'Kabir',
-            )
-          }
+            ).catch(() => {});
+          }}
         >
           try
         </button>
@@ -207,12 +209,15 @@ describe('one-click practice accounts', () => {
     await renderDemoProbe();
     await click('try');
 
-    expect(evalTokenMock).toHaveBeenCalledWith({
-      diet: 'jain',
-      allergens: [],
-      city: 'Delhi',
-      budget: 600,
-    });
+    expect(evalTokenMock).toHaveBeenCalledWith(
+      {
+        diet: 'jain',
+        allergens: [],
+        city: 'Delhi',
+        budget: 600,
+      },
+      undefined,
+    );
     expect(getToken()).toBe('eval-jwt-1');
     expect(container.textContent).toContain('authenticated:Kabir');
     expect(sessionStorage.getItem('twiggy.demoName')).toBe('Kabir');
@@ -240,6 +245,17 @@ describe('one-click practice accounts', () => {
     await renderDemoProbe();
     await click('try');
     await click('out');
+
+    expect(container.textContent).toContain('anonymous:no-demo');
+    expect(getToken()).toBeNull();
+    expect(sessionStorage.getItem('twiggy.demoName')).toBeNull();
+  });
+
+  it('rolls the token back when the profile fetch fails mid-login', async () => {
+    evalTokenMock.mockResolvedValue({ token: 'eval-jwt-1' });
+    meMock.mockRejectedValue(new ApiError('network_error', 'server down', 0));
+    await renderDemoProbe();
+    await click('try');
 
     expect(container.textContent).toContain('anonymous:no-demo');
     expect(getToken()).toBeNull();

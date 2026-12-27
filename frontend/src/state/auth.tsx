@@ -33,7 +33,7 @@ interface AuthContextValue {
   demoName: string | null;
   login: (body: LoginRequest) => Promise<void>;
   signup: (body: SignupRequest) => Promise<void>;
-  loginDemo: (body: EvalTokenRequest, label: string) => Promise<void>;
+  loginDemo: (body: EvalTokenRequest, label: string, signal?: AbortSignal) => Promise<void>;
   logout: () => void;
   saveProfile: (body: ProfileUpdateRequest) => Promise<void>;
   /** Re-run the session restore after an 'unreachable' answer. */
@@ -143,16 +143,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // One-click practice account: mint a fresh eval user with the persona's
-  // profile, then enter the app exactly like a login would.
-  const loginDemo = useCallback(async (body: EvalTokenRequest, label: string) => {
-    const response = await authApi.evalToken(body);
-    setToken(response.token);
-    const me = await authApi.me();
-    setProfile(me);
-    setDemoName(me.source === 'eval' ? label : null);
-    storeDemoName(me.source === 'eval' ? label : null);
-    setStatus('authenticated');
-  }, []);
+  // profile, then enter the app exactly like a login would. The signal lets
+  // the caller cancel a long cold-start wait; a half-finished login (token
+  // minted but profile fetch failed or aborted) rolls the token back so no
+  // orphaned session is left in storage.
+  const loginDemo = useCallback(
+    async (body: EvalTokenRequest, label: string, signal?: AbortSignal) => {
+      const response = await authApi.evalToken(body, signal);
+      setToken(response.token);
+      try {
+        const me = await authApi.me(signal);
+        setProfile(me);
+        setDemoName(me.source === 'eval' ? label : null);
+        storeDemoName(me.source === 'eval' ? label : null);
+        setStatus('authenticated');
+      } catch (cause) {
+        setToken(null);
+        throw cause;
+      }
+    },
+    [],
+  );
 
   const logout = useCallback(() => {
     setToken(null);

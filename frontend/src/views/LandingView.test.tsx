@@ -232,6 +232,7 @@ describe('one-click practice accounts', () => {
     expect(auth.loginDemo).toHaveBeenCalledWith(
       { diet: 'jain', allergens: [], city: 'Delhi', budget: 600 },
       'Kabir',
+      expect.any(AbortSignal),
     );
     expect(window.location.pathname).toBe('/app');
   });
@@ -250,5 +251,65 @@ describe('one-click practice accounts', () => {
     clickButton('System status');
     expect(window.location.pathname).toBe('/status');
     expect((window.history.state as { from?: string } | null)?.from).toBe('/');
+  });
+
+  it('shows the cold-start overlay while the account is being created', () => {
+    auth.loginDemo.mockImplementation(() => new Promise<void>(() => {}));
+    renderLanding();
+    clickButton('Try as Riya');
+    const dialog = container.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('Signing you in as Riya');
+    expect(dialog?.textContent).toContain('0s');
+  });
+
+  it('cancels the wait silently from the overlay', async () => {
+    auth.loginDemo.mockImplementation(
+      (_body: unknown, _label: string, signal?: AbortSignal) =>
+        new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener('abort', () =>
+            reject(new DOMException('Aborted', 'AbortError')),
+          );
+        }),
+    );
+    renderLanding();
+    clickButton('Try as Kabir');
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await act(async () => {
+      const cancel = Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent === 'Cancel',
+      );
+      cancel?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('hints at the cold start when a long wait fails', async () => {
+    let now = 1000;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    let rejectLogin: (cause: unknown) => void = () => {};
+    auth.loginDemo.mockImplementation(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectLogin = reject;
+        }),
+    );
+    renderLanding();
+    clickButton('Try as Sana');
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+
+    now = 17000;
+    await act(async () => {
+      rejectLogin(new Error('server down'));
+    });
+    nowSpy.mockRestore();
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('still be waking up');
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
 });

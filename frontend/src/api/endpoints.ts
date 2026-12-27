@@ -32,9 +32,10 @@ export const authApi = {
   updateMe: (body: ProfileUpdateRequest) =>
     apiFetch<ProfileResponse>(API_BASE, '/api/auth/me', { method: 'PATCH', body }),
   // One-click practice account: a fresh user with the posted profile, the
-  // same contract endpoint the evaluators' automated tests use.
-  evalToken: (body: EvalTokenRequest) =>
-    apiFetch<TokenResponse>(API_BASE, '/api/eval/token', { method: 'POST', body }),
+  // same contract endpoint the evaluators' automated tests use. The signal
+  // lets the landing page cancel a long cold-start wait.
+  evalToken: (body: EvalTokenRequest, signal?: AbortSignal) =>
+    apiFetch<TokenResponse>(API_BASE, '/api/eval/token', { method: 'POST', body, signal }),
 };
 
 export const catalogApi = {

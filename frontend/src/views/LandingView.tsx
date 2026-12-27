@@ -10,8 +10,9 @@
 // supporting browsers, and nothing ordered without an explicit yes.
 
 import { Glass } from 'glisse';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Illustration } from '../components/Illustration';
+import { BootWaitOverlay } from '../components/BootWaitOverlay';
 import { LogoMark, Wordmark } from '../components/brand';
 import { RequestIcon, type RequestIconName } from '../components/chat/requestIcons';
 import { Button } from '../components/primitives';
@@ -38,6 +39,9 @@ export function LandingView() {
   const authed = status === 'authenticated';
   const [pendingPersona, setPendingPersona] = useState<string | null>(null);
   const [demoError, setDemoError] = useState<string | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const startedAtRef = useRef(0);
   const start = (ask?: string) => {
     if (ask) {
       // Carry the card's exact words into the chat composer, even across the
@@ -47,20 +51,54 @@ export function LandingView() {
     navigate(authed ? '/app' : '/auth');
   };
 
+  // Live elapsed timer while a persona login is in flight: the free backend
+  // can take up to a minute to wake, and the overlay shows that wait honestly.
+  useEffect(() => {
+    if (pendingPersona === null) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000));
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [pendingPersona]);
+
   // One click mints a fresh practice account with the persona's profile and
   // enters the app as that user; nothing is charged and the cart stays theirs.
   const tryPersona = async (persona: Persona) => {
     setDemoError(null);
     setPendingPersona(persona.id);
+    setElapsedSeconds(0);
+    startedAtRef.current = Date.now();
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      await loginDemo(persona.profile, persona.name);
+      await loginDemo(persona.profile, persona.name, controller.signal);
       navigate('/app');
-    } catch {
-      setDemoError('Could not create the practice account. Check your connection and try again.');
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === 'AbortError') {
+        // Cancelled from the overlay: back to the landing page, no error.
+        return;
+      }
+      const waited = Math.floor((Date.now() - startedAtRef.current) / 1000);
+      setDemoError(
+        waited >= 15
+          ? 'Could not create the practice account. The server may still be waking up - '
+            + 'wait a minute and try again.'
+          : 'Could not create the practice account. Check your connection and try again.',
+      );
     } finally {
       setPendingPersona(null);
+      abortRef.current = null;
     }
   };
+
+  const cancelPersona = () => {
+    abortRef.current?.abort();
+  };
+
+  const pendingName =
+    PERSONAS.find((persona) => persona.id === pendingPersona)?.name ?? '';
 
   return (
     <div className="relative mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-8 px-4 py-6">
@@ -274,6 +312,14 @@ export function LandingView() {
         </div>
         <span>Practice mode · No real orders or payments</span>
       </footer>
+
+      {pendingPersona !== null ? (
+        <BootWaitOverlay
+          elapsedSeconds={elapsedSeconds}
+          personaName={pendingName}
+          onCancel={cancelPersona}
+        />
+      ) : null}
     </div>
   );
 }
