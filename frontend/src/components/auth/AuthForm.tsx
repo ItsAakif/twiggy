@@ -76,9 +76,6 @@ export function AuthForm(props: AuthFormProps) {
         </Chip>
       </div>
       <form className="flex flex-col gap-4" onSubmit={onSubmit}>
-        <h2 className="text-xl font-semibold text-[var(--text)]">
-          {signup ? 'Create account' : 'Log in'}
-        </h2>
         <Input
           label="Email"
           type="email"
@@ -182,8 +179,7 @@ export function AuthForm(props: AuthFormProps) {
           {busy ? 'Please wait...' : signup ? 'Create account' : 'Log in'}
         </Button>
         <p className="text-xs text-[var(--text-muted)]">
-          Your session token stays in memory only. Reloading this page signs you
-          out.
+          You stay signed in on this device until you log out.
         </p>
       </form>
     </Card>

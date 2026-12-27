@@ -49,6 +49,10 @@ SOFTWARE.
 - `BlurText.tsx` from `src/content/TextAnimations/BlurText/BlurText.jsx`
 - `SpotlightCard.tsx` from `src/content/Components/SpotlightCard/SpotlightCard.jsx`
 - `SpotlightCard.css` from `src/content/Components/SpotlightCard/SpotlightCard.css`
+- `ContextMeter.tsx` and `ContextMeter.css`, the TypeScript + CSS variant of
+  the React Bits ContextMeter component (source provided by the project owner
+  from reactbits.dev; same upstream repository and the same MIT + Commons
+  Clause license reproduced above)
 
 ## Changes made while copying in
 
@@ -67,6 +71,13 @@ SOFTWARE.
   text); the upstream 2rem padding removed so consumers own layout; mouse
   tracking skipped and the glow transition removed under
   prefers-reduced-motion.
+- `ContextMeter.tsx`: the Hugeicons chevron (@hugeicons/react and
+  @hugeicons/core-free-icons) replaced with an inline SVG arrow so no new
+  dependency was added, matching how this project builds its own icons; the
+  'use client' directive removed (this is a Vite SPA, not Next.js); authored
+  lines wrapped to the project 100-character rule. Component logic and markup
+  are otherwise unmodified. `ContextMeter.css` is copied verbatim; the Twiggy
+  wrapper passes brand tokens through the color and surfaceColor props.
 
 The components are used inside this application only; they are not sold,
 sublicensed, or redistributed on their own, per the Commons Clause.

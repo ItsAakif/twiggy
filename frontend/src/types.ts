@@ -459,3 +459,16 @@ export type ChatStreamEvent =
   | { event: 'usage'; data: UsageEvent }
   | { event: 'error'; data: StreamErrorEvent }
   | { event: 'run.end'; data: RunEndEvent };
+
+// Public liveness and plan labels from GET /api/health. The llm_* fields are
+// additive judge guidance from settings (provider, model, key plan and the
+// daily free-tier request cap), present on both the ok and degraded answers.
+export interface HealthResponse {
+  status: string;
+  db: string;
+  version: string;
+  llm_provider: string;
+  llm_model: string;
+  llm_key_plan: string;
+  llm_daily_free_cap: number;
+}

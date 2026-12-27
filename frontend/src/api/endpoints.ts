@@ -8,6 +8,7 @@ import type {
   CitiesResponse,
   ConfirmationView,
   DishSearchResponse,
+  HealthResponse,
   LoginRequest,
   MenuResponse,
   OrderView,
@@ -63,6 +64,12 @@ export const cartApi = {
       method: 'DELETE',
     }),
   clear: () => apiFetch<CartView>(API_BASE, '/api/cart', { method: 'DELETE' }),
+};
+
+// Public plan labels for the usage meter caption: provider, model, key plan
+// and the daily free-tier cap, straight from the health endpoint.
+export const systemApi = {
+  health: () => apiFetch<HealthResponse>(API_BASE, '/api/health'),
 };
 
 export const ordersApi = {

@@ -556,6 +556,7 @@ button {
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  min-width: 0; /* flex-row child beside the desktop sidebar must be able to shrink */
 }
 
 .app-main {

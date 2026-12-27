@@ -1,10 +1,15 @@
-// App shell: state-based views (no router), the persistent cart panel on
-// desktop, and the cart drawer or bottom sheet below the lg breakpoint. The
-// header and navigation frame live in components/Shell.
+// App root: providers plus the three-route switch. '/' is the public landing
+// page, '/auth' the login and signup form, '/app' the authenticated shell.
+// Anonymous visitors hitting /app are redirected to /auth, authenticated
+// visitors hitting /auth are redirected to /app, and unknown paths fall back
+// to the landing page. While a stored token is being restored the app shows a
+// quiet waiting state instead of flashing a route. Routing is the hand-rolled
+// History-API helper in utils/router (no router dependency).
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CartPanel } from './components/CartPanel';
 import { ChatSidePanel } from './components/chat/ChatSidePanel';
+import { UsageMeter } from './components/chat/UsageMeter';
 import { Shell, type View } from './components/Shell';
 import { Button } from './components/ui';
 import { AuthProvider, useAuth } from './state/auth';
@@ -13,10 +18,12 @@ import { ChatProvider } from './state/chat';
 import { AuthView } from './views/AuthView';
 import { BrowseView } from './views/BrowseView';
 import { ChatView } from './views/ChatView';
+import { LandingView } from './views/LandingView';
 import { MenuView } from './views/MenuView';
 import { OrdersView } from './views/OrdersView';
 import { ProfileView } from './views/ProfileView';
 import { formatInr } from './utils/money';
+import { navigate, usePath } from './utils/router';
 
 function CartBar({ onOpen }: { onOpen: () => void }) {
   const { cart } = useCart();
@@ -39,25 +46,25 @@ function CartBar({ onOpen }: { onOpen: () => void }) {
   );
 }
 
+function RestoringScreen() {
+  return (
+    <p className="p-8 text-center text-sm text-[var(--text-muted)]">
+      Restoring your session...
+    </p>
+  );
+}
+
 function AuthenticatedApp() {
-  const { status, profile, logout } = useAuth();
+  const { profile, logout } = useAuth();
   const { cart } = useCart();
   const [view, setView] = useState<View>('chat');
   const [menuId, setMenuId] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
 
-  // A stored token is being exchanged for the profile; show a quiet waiting
-  // state instead of flashing the login screen on every reload.
-  if (status === 'restoring') {
-    return (
-      <p className="p-8 text-center text-sm text-[var(--text-muted)]">
-        Restoring your session...
-      </p>
-    );
-  }
-
-  if (status !== 'authenticated' || !profile) {
-    return <AuthView />;
+  // The route switch only renders this tree when authenticated; the profile
+  // guard is a safety net for the interval between status and profile updates.
+  if (!profile) {
+    return null;
   }
 
   const itemCount = cart?.item_count ?? 0;
@@ -72,6 +79,7 @@ function AuthenticatedApp() {
         city: profile.city,
         budget: profile.default_budget_inr,
       }}
+      footer={<UsageMeter />}
       actions={
         <>
           <button
@@ -82,7 +90,14 @@ function AuthenticatedApp() {
           >
             Cart ({itemCount})
           </button>
-          <Button variant="secondary" className="btn-small" onClick={logout}>
+          <Button
+            variant="secondary"
+            className="btn-small"
+            onClick={() => {
+              logout();
+              navigate('/');
+            }}
+          >
             Log out
           </Button>
         </>
@@ -136,12 +151,52 @@ function AuthenticatedApp() {
   );
 }
 
+function RoutedApp() {
+  const path = usePath();
+  const { status } = useAuth();
+
+  // Redirects resolve during render so the destination paints immediately;
+  // an effect then syncs the address bar. Resolving in an effect instead
+  // would race the popstate listener attachment (child effects run first)
+  // and could leave a blank screen with a changed URL.
+  let effective = path;
+  if (status !== 'restoring') {
+    const authed = status === 'authenticated';
+    if (path === '/app' && !authed) {
+      effective = '/auth';
+    } else if (path === '/auth' && authed) {
+      effective = '/app';
+    } else if (path !== '/' && path !== '/auth' && path !== '/app') {
+      effective = '/';
+    }
+  }
+
+  useEffect(() => {
+    if (effective !== path) {
+      navigate(effective);
+    }
+  }, [effective, path]);
+
+  if (status === 'restoring') {
+    return <RestoringScreen />;
+  }
+  const authed = status === 'authenticated';
+
+  if (effective === '/app') {
+    return authed ? <AuthenticatedApp /> : null;
+  }
+  if (effective === '/auth') {
+    return authed ? null : <AuthView />;
+  }
+  return <LandingView />;
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <CartProvider>
         <ChatProvider>
-          <AuthenticatedApp />
+          <RoutedApp />
         </ChatProvider>
       </CartProvider>
     </AuthProvider>

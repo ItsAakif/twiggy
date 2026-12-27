@@ -1,11 +1,15 @@
-// Auth screens: log in and create account. The token stays in memory only, so the
-// copy says so honestly. Signup collects the M1 profile fields (diet, allergens,
-// city, budget, address) that the guardrails read on every write.
+// Auth screens at '/auth': log in and create account. The token persists in
+// localStorage so a reload keeps the session; the copy says so honestly.
+// Signup collects the M1 profile fields (diet, allergens, city, budget,
+// address) that the guardrails read on every write.
 //
-// Redesign: split-screen layout with the AuthHero illustration panel beside the
-// form card on desktop; below the md breakpoint the hero is not rendered and the
-// form takes the full width. All state and submit handlers are unchanged from
-// the pre-redesign view; AuthForm and AuthHero are presentational only.
+// Redesign (owner reference image 3): split-screen layout with a dark ink
+// hero panel beside the form on desktop; below the md breakpoint the hero is
+// not rendered and the form takes the full width. A back-home link returns to
+// the landing page, the mode heading lives in this view as the h1, and a
+// successful login or signup navigates to /app. All state and submit handlers
+// are unchanged from the pre-redesign view; AuthForm and AuthHero are
+// presentational only.
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { catalogApi } from '../api/endpoints';
@@ -17,6 +21,7 @@ import { cn } from '../components/primitives/utils';
 import { useAuth } from '../state/auth';
 import type { CityView } from '../types';
 import { useMediaQuery } from '../utils/useMediaQuery';
+import { navigate } from '../utils/router';
 
 export function AuthView() {
   const { login, signup } = useAuth();
@@ -62,6 +67,7 @@ export function AuthView() {
           address_line: addressLine.trim() || null,
         });
       }
+      navigate('/app');
     } catch (cause) {
       setError(toApiError(cause).message);
     } finally {
@@ -83,26 +89,27 @@ export function AuthView() {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--surface-muted)]">
+    <div className="min-h-screen">
       <FadeIn>
         <div
           data-testid="auth-layout"
           className={cn(
-            'mx-auto grid min-h-screen w-full max-w-6xl gap-8 p-4 md:p-8',
-            isDesktop && 'md:grid-cols-2 md:items-center',
+            'mx-auto grid min-h-screen w-full max-w-6xl',
+            isDesktop && 'md:grid-cols-2',
           )}
         >
           {isDesktop ? <AuthHero /> : null}
-          <div className="flex flex-col justify-center gap-6">
-            <div className="flex flex-col gap-2">
-              <h1 className="text-3xl font-bold text-[var(--text)]">
-                Twiggy Genie
-              </h1>
-              <p className="text-base text-[var(--text-muted)]">
-                Order food by chat, with diet, allergen and budget rules
-                enforced in code.
-              </p>
-            </div>
+          <div className="flex flex-col justify-center gap-6 p-6 md:p-10">
+            <button
+              type="button"
+              className="min-h-11 self-start text-sm font-medium text-[var(--text-muted)] underline"
+              onClick={() => navigate('/')}
+            >
+              ← Back to home
+            </button>
+            <h1 className="font-display text-3xl font-bold text-[var(--text)]">
+              {mode === 'signup' ? 'Create account' : 'Log in'}
+            </h1>
             <AuthForm
               mode={mode}
               busy={busy}
@@ -127,6 +134,9 @@ export function AuthView() {
               onBudgetChange={setBudget}
               onAddressLineChange={setAddressLine}
             />
+            <p className="text-center text-xs text-[var(--text-muted)]">
+              Practice ordering · No real payments or deliveries
+            </p>
           </div>
         </div>
       </FadeIn>

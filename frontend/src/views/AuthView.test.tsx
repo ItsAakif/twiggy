@@ -69,6 +69,7 @@ let root: Root;
 
 beforeEach(() => {
   desktop = true;
+  window.history.replaceState({}, '', '/auth');
   auth.login.mockReset().mockResolvedValue(undefined);
   auth.signup.mockReset().mockResolvedValue(undefined);
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
@@ -89,6 +90,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  window.history.replaceState({}, '', '/');
 });
 
 async function renderView(): Promise<void> {
@@ -167,7 +169,7 @@ describe('auth form card', () => {
 
   it('switches the mode labels from the toggle', async () => {
     await renderView();
-    const heading = () => container.querySelector('h2')?.textContent;
+    const heading = () => container.querySelector('h1')?.textContent;
     const submit = () =>
       container.querySelector('button[type="submit"]')?.textContent;
     expect(heading()).toBe('Log in');
@@ -186,5 +188,32 @@ describe('auth form card', () => {
     const submit = container.querySelector('button[type="submit"]');
     expect(submit?.hasAttribute('disabled')).toBe(true);
     expect(submit?.textContent).toBe('Please wait...');
+  });
+
+  it('states honestly that the session persists on this device', async () => {
+    await renderView();
+    expect(container.textContent).toContain(
+      'You stay signed in on this device until you log out.',
+    );
+    expect(container.textContent).not.toContain('memory only');
+  });
+});
+
+describe('auth navigation', () => {
+  it('navigates back to the landing page from the back-home link', async () => {
+    await renderView();
+    const back = Array.from(container.querySelectorAll('button')).find(
+      (candidate) => candidate.textContent?.includes('Back to home'),
+    );
+    expect(back).toBeDefined();
+    click(back);
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('navigates to /app after a successful login', async () => {
+    await renderView();
+    await submitForm();
+    expect(auth.login).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe('/app');
   });
 });

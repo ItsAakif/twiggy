@@ -1,35 +1,123 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
-import { renderToStaticMarkup } from 'react-dom/server';
+/* First-load and routing pins for the three-route app. '/' renders the public
+   landing page, '/auth' the auth form, '/app' the authenticated shell; an
+   anonymous visitor at /app is redirected to /auth, an unknown path falls back
+   to '/', a stored token shows the restoring state while /me runs, and a
+   rejected /me clears the token and lands on /auth. fetch is stubbed in every
+   test so nothing here ever touches the network, and motion is mocked the same
+   way as the AuthView tests. */
+
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { TOKEN_STORAGE_KEY } from './api/http';
 
-// Smoke tests for the first load. With no stored token the app renders the
-// auth screen; with a stored token (the state after a page reload now that
-// sessions persist) the first render shows the quiet restoring state while
-// /me runs, never a flash of the login form. Static markup does not run
-// effects, so the restoring state is exactly what the first paint shows.
-describe('app first load', () => {
-  afterEach(() => {
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
+vi.mock('motion/react', () => ({
+  motion: {
+    div: (props: Record<string, unknown>) => {
+      const { children, initial, animate, transition, ...rest } = props as
+        Record<string, unknown> & { children?: ReactNode };
+      return <div {...rest}>{children}</div>;
+    },
+    button: (props: Record<string, unknown>) => {
+      const { children, whileHover, whileTap, ...rest } = props as
+        Record<string, unknown> & { children?: ReactNode };
+      return <button {...rest}>{children}</button>;
+    },
+  },
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  window.history.replaceState({}, '', '/');
+  localStorage.clear();
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })) as unknown as typeof window.matchMedia;
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  window.history.replaceState({}, '', '/');
+});
+
+async function renderAt(path: string): Promise<void> {
+  window.history.replaceState({}, '', path);
+  await act(async () => {
+    root.render(<App />);
+  });
+  // Flush pending effects and promise chains (restore, redirects).
+  await act(async () => {});
+}
+
+describe('routing', () => {
+  it('renders the landing page at / for an anonymous visitor', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
+    await renderAt('/');
+    expect(container.textContent).toContain('Start Ordering');
+    expect(container.textContent).toContain('Try a request');
+    expect(container.textContent).toContain('Simulation only');
+    expect(container.textContent).toContain('Sign in');
+    expect(container.textContent).not.toContain('Email');
   });
 
-  it('renders the auth screen when there is no session', () => {
-    const html = renderToStaticMarkup(<App />);
-    expect(html).toContain('Twiggy Genie');
-    expect(html).toContain('Log in');
-    expect(html).toContain('Create account');
-    expect(html).toContain('Email');
-    expect(html).toContain('Password');
-    expect(html).not.toContain('Your cart');
-    expect(html).not.toContain('Ask Genie');
+  it('renders the auth form at /auth for an anonymous visitor', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
+    await renderAt('/auth');
+    expect(container.textContent).toContain('Email');
+    expect(container.textContent).toContain('Password');
+    expect(container.textContent).toContain('Log in');
+    expect(container.textContent).toContain('Create account');
   });
 
-  it('shows the restoring state on reload when a token is stored', () => {
+  it('redirects an anonymous visitor from /app to /auth', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
+    await renderAt('/app');
+    expect(window.location.pathname).toBe('/auth');
+    expect(container.textContent).toContain('Email');
+  });
+
+  it('falls back to the landing page on an unknown path', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
+    await renderAt('/no-such-page');
+    expect(window.location.pathname).toBe('/');
+    expect(container.textContent).toContain('Start Ordering');
+  });
+});
+
+describe('session restore', () => {
+  it('shows the restoring state at /app while the stored token is checked', async () => {
     localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-stored');
-    const html = renderToStaticMarkup(<App />);
-    expect(html).toContain('Restoring your session');
-    expect(html).not.toContain('Log in');
-    expect(html).not.toContain('Your cart');
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    await renderAt('/app');
+    expect(container.textContent).toContain('Restoring your session');
+    expect(window.location.pathname).toBe('/app');
+  });
+
+  it('clears an expired stored token and lands on /auth', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-expired');
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
+    await renderAt('/app');
+    expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull();
+    expect(window.location.pathname).toBe('/auth');
+    expect(container.textContent).toContain('Email');
   });
 });

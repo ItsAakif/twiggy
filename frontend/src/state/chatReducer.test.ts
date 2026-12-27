@@ -374,3 +374,35 @@ describe('chatReducer suggestion chips', () => {
     expect(chatReducer(state, { type: 'reset' }).suggestions).toEqual([]);
   });
 });
+
+describe('usage totals for the context meter', () => {
+  const usageEvent = (input: number, output: number): ChatStreamEvent => ({
+    event: 'usage',
+    data: { input_tokens: input, output_tokens: output, cost_usd: 0.0001 },
+  });
+
+  it('starts at zero', () => {
+    expect(initialChatState.usageTotal).toEqual({ input: 0, output: 0 });
+  });
+
+  it('accumulates input and output tokens across usage events', () => {
+    const state = reduceAll([runStart(), usageEvent(120, 40), usageEvent(80, 20)]);
+    expect(state.usageTotal).toEqual({ input: 200, output: 60 });
+    // The latest single event still lands in the usage slot as before.
+    expect(state.usage?.input_tokens).toBe(80);
+  });
+
+  it('keeps totals across runs within a session and clears them on reset', () => {
+    let state = reduceAll([runStart('s1', 'r1'), usageEvent(100, 50)]);
+    state = chatReducer(state, {
+      type: 'stream-event',
+      event: runStart('s1', 'r2'),
+    });
+    state = chatReducer(state, { type: 'stream-event', event: usageEvent(60, 30) });
+    expect(state.usageTotal).toEqual({ input: 160, output: 80 });
+    expect(chatReducer(state, { type: 'reset' }).usageTotal).toEqual({
+      input: 0,
+      output: 0,
+    });
+  });
+});

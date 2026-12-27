@@ -1,9 +1,12 @@
-// App shell for the redesign topbar: the sticky header with the brand mark
-// and wordmark on the left, the pill nav, the profile pills and the actions
-// slot on the right, and the mobile bottom nav. The view switch itself stays
+// App shell for the sidebar layout: on desktop a left sidebar carries the
+// brand mark and wordmark, the vertical pill nav, the profile pills, an
+// optional footer slot (the usage meter) and the actions slot at the bottom;
+// the view content and the cart panel live to its right. Below the md
+// breakpoint the sidebar is replaced by the slim topbar (mark plus actions)
+// and the mobile bottom nav, exactly as before. The view switch itself stays
 // in App.tsx; Shell only reports navigation intent through onNavigate.
 // Legacy app.css rules are unlayered and beat Tailwind utilities, so the
-// reworked header drops the legacy header classes from its markup; the rules
+// reworked frame drops the legacy header classes from its markup; the rules
 // themselves stay in app.css for the views that still reference them.
 
 import type { ReactNode } from 'react';
@@ -22,7 +25,7 @@ export const NAV_ITEMS: { view: View; label: string }[] = [
   { view: 'profile', label: 'Profile' },
 ];
 
-// Additive profile summary for the header pills. Every field is nullable: a
+// Additive profile summary for the sidebar pills. Every field is nullable: a
 // pill renders only when its field is non-null.
 export interface ShellProfile {
   diet: string | null;
@@ -37,6 +40,8 @@ export interface ShellProps {
   children: ReactNode;
   actions?: ReactNode;
   profile?: ShellProfile | null;
+  // Optional sidebar bottom slot, rendered above the actions on desktop only.
+  footer?: ReactNode;
 }
 
 interface NavProps {
@@ -44,9 +49,9 @@ interface NavProps {
   onNavigate: (view: View) => void;
 }
 
-// Header pill nav, Tailwind utilities only. The active state carries a border,
-// a tint fill, and a bold weight on top of the color change, so the current
-// view is never signaled by color alone.
+// Sidebar pill nav, Tailwind utilities only, one full-width row per view. The
+// active state carries a border, a tint fill, and a bold weight on top of the
+// color change, so the current view is never signaled by color alone.
 function NavPills({ activeView, onNavigate }: NavProps) {
   return (
     <>
@@ -60,8 +65,9 @@ function NavPills({ activeView, onNavigate }: NavProps) {
             onClick={() => onNavigate(item.view)}
             className={cn(
               [
-                'inline-flex min-h-11 items-center rounded-[var(--radius-full)]',
-                'border px-4 text-sm font-medium transition-colors',
+                'flex min-h-11 w-full items-center justify-start',
+                'rounded-[var(--radius-full)] border px-4 text-sm font-medium',
+                'transition-colors',
                 'focus-visible:outline-2 focus-visible:outline-[var(--brand-strong)]',
               ].join(' '),
               active
@@ -121,7 +127,7 @@ function ProfilePills({ profile }: { profile: ShellProfile }) {
   }
   return (
     <div
-      className="shell-pills flex items-center gap-2"
+      className="shell-pills flex flex-wrap items-center gap-2"
       role="group"
       aria-label="Profile summary"
     >
@@ -138,22 +144,17 @@ function ProfilePills({ profile }: { profile: ShellProfile }) {
   );
 }
 
-// The right-side profile cluster. When a profile is provided its pills are
-// the single source of truth and the standalone city label stays hidden, so
-// the city never renders twice. Without a profile the city prop keeps working
-// as before. The whole cluster collapses on mobile to keep the header slim.
+// The sidebar profile cluster. When a profile is provided its pills are the
+// single source of truth and the standalone city label stays hidden, so the
+// city never renders twice. Without a profile the city prop keeps working as
+// before. The cluster only exists on desktop; mobile renders no profile area.
 function ProfileArea({
-  isMobile,
   profile,
   city,
 }: {
-  isMobile: boolean;
   profile: ShellProfile | null;
   city: string | null;
 }) {
-  if (isMobile) {
-    return null;
-  }
   if (profile) {
     return <ProfilePills profile={profile} />;
   }
@@ -172,33 +173,47 @@ export function Shell({
   children,
   actions,
   profile = null,
+  footer = null,
 }: ShellProps) {
   const isMobile = useMediaQuery('(max-width: 767px)');
   return (
     <div className="app-shell">
-      <header
-        className={[
-          'sticky top-0 z-10 flex min-h-14 items-center gap-3 px-4',
-          'border-b border-[var(--color-border)] bg-[var(--surface)]',
-        ].join(' ')}
-      >
-        <div className="flex items-center gap-2">
-          <LogoMark size={isMobile ? 32 : 36} title="Twiggy" />
-          {isMobile ? null : (
-            <Wordmark withGenie={activeView === 'chat'} className="text-xl" />
-          )}
-        </div>
+      {isMobile ? (
+        <header
+          className={[
+            'sticky top-0 z-10 flex min-h-14 items-center gap-3 px-4',
+            'border-b border-[var(--color-border)] bg-[var(--surface)]',
+          ].join(' ')}
+        >
+          <LogoMark size={32} title="Twiggy" />
+          <div className="ml-auto flex items-center gap-2">{actions}</div>
+        </header>
+      ) : null}
+      <div className="flex min-h-0 flex-1">
         {isMobile ? null : (
-          <nav className="flex items-center gap-1" aria-label="Main">
-            <NavPills activeView={activeView} onNavigate={onNavigate} />
-          </nav>
+          <aside
+            className={[
+              'sticky top-0 flex h-screen w-60 shrink-0 flex-col gap-4',
+              'overflow-y-auto border-r border-[var(--color-border)]',
+              'bg-[var(--surface)] p-4',
+            ].join(' ')}
+          >
+            <div className="flex items-center gap-2 px-1">
+              <LogoMark size={32} title="Twiggy" />
+              <Wordmark withGenie={activeView === 'chat'} className="text-lg" />
+            </div>
+            <nav className="flex flex-col gap-1" aria-label="Main">
+              <NavPills activeView={activeView} onNavigate={onNavigate} />
+            </nav>
+            <ProfileArea profile={profile} city={city} />
+            <div className="mt-auto flex flex-col gap-3">
+              {footer}
+              {actions}
+            </div>
+          </aside>
         )}
-        <div className="ml-auto flex items-center gap-2">
-          <ProfileArea isMobile={isMobile} profile={profile} city={city} />
-          {actions}
-        </div>
-      </header>
-      {children}
+        <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+      </div>
       {isMobile ? (
         <nav className="bottom-nav" aria-label="Main">
           <NavButtons activeView={activeView} onNavigate={onNavigate} />

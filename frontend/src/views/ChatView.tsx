@@ -82,12 +82,13 @@ export function ChatView({ onViewOrders }: { onViewOrders: () => void }) {
       aria-label="Chat with Genie"
       className={[
         'flex w-full flex-col gap-3',
-        // Full-screen chat: the column fills the viewport below the header so
-        // the input anchors at the bottom edge. The offsets subtract the 56px
-        // header and the app-main padding at each breakpoint (136px bottom
-        // padding on mobile clears the cart bar and bottom nav).
-        'h-[calc(100dvh-13rem)] md:h-[calc(100dvh-5.5rem)]',
-        'lg:h-[calc(100dvh-6.5rem)]',
+        // Full-screen chat: the column fills the viewport so the input anchors
+        // at the bottom edge. Mobile subtracts the 56px topbar and the app-main
+        // padding (136px bottom clears the cart bar and bottom nav); from md up
+        // the sidebar layout has no topbar, so only the app-main padding is
+        // subtracted (16px per side at md, 24px per side at lg).
+        'h-[calc(100dvh-13rem)] md:h-[calc(100dvh-2rem)]',
+        'lg:h-[calc(100dvh-3rem)]',
       ].join(' ')}
     >
       {isEmpty ? null : (

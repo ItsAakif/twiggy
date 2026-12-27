@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-/* App-level shell wiring tests: with an authenticated session the header shows
-   the redesign wordmark and the profile city, and the nav still switches views
-   exactly as before the Shell extraction. Network calls fail offline on purpose;
-   every view must still render its static frame. */
+/* App-level shell wiring tests: with an authenticated session at path /app the
+   sidebar shows the brand wordmark and the profile pills, and the nav still
+   switches views exactly as before. Network calls fail offline on purpose;
+   every view must still render its static frame, and the usage meter must
+   degrade to its caption-less state when the health call fails. */
 
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -42,6 +43,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  window.history.replaceState({}, '', '/app');
   vi.stubGlobal(
     'fetch',
     vi.fn(() => Promise.reject(new Error('offline in test'))),
@@ -65,6 +67,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  window.history.replaceState({}, '', '/');
 });
 
 async function renderApp(): Promise<void> {
@@ -74,27 +77,30 @@ async function renderApp(): Promise<void> {
 }
 
 describe('authenticated app shell', () => {
-  it('renders the brand header and the profile pills', async () => {
+  it('renders the brand sidebar and the profile pills', async () => {
     await renderApp();
-    const header = container.querySelector('header');
-    expect(header?.querySelector('svg')).not.toBeNull();
-    const wordmark = Array.from(header?.querySelectorAll('span') ?? []).find(
+    const aside = container.querySelector('aside');
+    expect(aside?.querySelector('svg')).not.toBeNull();
+    const wordmark = Array.from(aside?.querySelectorAll('span') ?? []).find(
       (span) => span.textContent === 'Twiggy',
     );
     expect(wordmark).toBeDefined();
     expect(wordmark?.getAttribute('style')).toContain('var(--brand-strong)');
     // PROFILE has diet veg, city Delhi, and a null budget: two pills, no
-    // budget pill, and no literal null text anywhere in the header. The diet
+    // budget pill, and no literal null text anywhere in the sidebar. The diet
     // pill is the single source now that the actions-slot hint span is gone;
-    // the cart toggle and Log out stay in the slot.
-    const headerText = header?.textContent ?? '';
-    expect(headerText.split('Veg').length - 1).toBe(1);
-    expect(header?.querySelector('span.hint')).toBeNull();
-    expect(headerText).toContain('Delhi');
-    expect(headerText).not.toContain('₹');
-    expect(headerText).not.toContain('null');
-    expect(headerText).toContain('Cart');
-    expect(headerText).toContain('Log out');
+    // the cart toggle and Log out stay in the slot. The usage meter renders
+    // with zeroed totals and no caption while the health call fails offline.
+    const asideText = aside?.textContent ?? '';
+    expect(asideText.split('Veg').length - 1).toBe(1);
+    expect(aside?.querySelector('span.hint')).toBeNull();
+    expect(asideText).toContain('Delhi');
+    expect(asideText).not.toContain('₹');
+    expect(asideText).not.toContain('null');
+    expect(asideText).toContain('Cart');
+    expect(asideText).toContain('Log out');
+    expect(asideText).toContain('Context window');
+    expect(asideText).not.toContain('AI calls/day');
   });
 
   it('still switches views from the nav', async () => {
@@ -110,10 +116,10 @@ describe('authenticated app shell', () => {
     expect(container.textContent).toContain('Browse restaurants');
   });
 
-  it('keeps the App actions slot working alongside the new pill nav', async () => {
+  it('keeps the App actions slot working alongside the sidebar pill nav', async () => {
     // The utility-pipeline and preflight pin lives on foundation-owned markup
     // (the Shell frame), not on AuthView, so slice A can rewrite the auth
-    // screen without breaking a foundation test. The header nav is now pill
+    // screen without breaking a foundation test. The sidebar nav is pill
     // styled with Tailwind utilities; the App actions slot keeps its legacy
     // classes because App.tsx still owns that markup.
     await renderApp();

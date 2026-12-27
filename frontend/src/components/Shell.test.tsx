@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-/* Shell contract tests for the redesign topbar: the brand mark and wordmark,
-   the pill nav, the profile pills, the nav callback, children placement, the
-   actions slot, and the mobile bottom nav that follows useMediaQuery. */
+/* Shell contract tests for the sidebar layout: on desktop the brand mark and
+   wordmark, the vertical pill nav, the profile pills, the footer slot and the
+   actions slot live in the sidebar aside; below md the slim topbar (mark plus
+   actions) and the mobile bottom nav take over, exactly as before. The nav
+   callback, children placement and aria-current contract are unchanged. */
 
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -43,6 +45,7 @@ interface RenderOptions {
   onNavigate?: (view: View) => void;
   profile?: { diet: string | null; city: string | null; budget: number | null } | null;
   actions?: ReactNode;
+  footer?: ReactNode;
 }
 
 function renderShell(options: RenderOptions = {}): void {
@@ -52,6 +55,7 @@ function renderShell(options: RenderOptions = {}): void {
     onNavigate = () => {},
     profile,
     actions,
+    footer,
   } = options;
   act(() => {
     root.render(
@@ -61,6 +65,7 @@ function renderShell(options: RenderOptions = {}): void {
         onNavigate={onNavigate}
         profile={profile}
         actions={actions}
+        footer={footer}
       >
         <p>child content</p>
       </Shell>,
@@ -90,30 +95,30 @@ function pillTexts(): (string | null)[] {
   );
 }
 
-describe('Shell header', () => {
+describe('Shell sidebar', () => {
   it('renders the logo mark and the wordmark in the strong brand color', () => {
     stubMatchMedia(false);
     renderShell();
-    const header = container.querySelector('header');
-    const mark = header?.querySelector('svg');
+    const aside = container.querySelector('aside');
+    const mark = aside?.querySelector('svg');
     expect(mark).not.toBeNull();
     expect(mark?.getAttribute('aria-label')).toBe('Twiggy');
-    expect(header?.querySelector('.brand-mark')).toBeNull();
-    const wordmark = Array.from(header?.querySelectorAll('span') ?? []).find(
+    expect(aside?.querySelector('.brand-mark')).toBeNull();
+    const wordmark = Array.from(aside?.querySelectorAll('span') ?? []).find(
       (span) => span.textContent === 'Twiggy',
     );
     expect(wordmark).toBeDefined();
     expect(wordmark?.getAttribute('style')).toContain('var(--brand-strong)');
     expect(wordmark?.getAttribute('style')).not.toContain('#FC8019');
-    expect(wordmark?.parentElement?.className).toContain('text-xl');
+    expect(wordmark?.parentElement?.className).toContain('text-lg');
   });
 
   it('shows the Genie accent only on the chat view', () => {
     stubMatchMedia(false);
     renderShell({ activeView: 'chat' });
-    expect(container.querySelector('header')?.textContent).toContain('Genie');
+    expect(container.querySelector('aside')?.textContent).toContain('Genie');
     renderShell({ activeView: 'orders' });
-    expect(container.querySelector('header')?.textContent).not.toContain('Genie');
+    expect(container.querySelector('aside')?.textContent).not.toContain('Genie');
   });
 
   it('renders the city label when a city is provided', () => {
@@ -128,18 +133,31 @@ describe('Shell header', () => {
     expect(container.querySelector('.shell-city')).toBeNull();
   });
 
-  it('renders the actions slot inside the header', () => {
+  it('renders the actions slot inside the sidebar', () => {
     stubMatchMedia(false);
     renderShell({ actions: <button type="button">Log out</button> });
-    expect(container.querySelector('header')?.textContent).toContain('Log out');
+    expect(container.querySelector('aside')?.textContent).toContain('Log out');
+  });
+
+  it('renders the footer slot inside the sidebar on desktop', () => {
+    stubMatchMedia(false);
+    renderShell({ footer: <p>usage meter</p> });
+    expect(container.querySelector('aside')?.textContent).toContain('usage meter');
+  });
+
+  it('does not render the sidebar or the footer on mobile', () => {
+    stubMatchMedia(true);
+    renderShell({ footer: <p>usage meter</p> });
+    expect(container.querySelector('aside')).toBeNull();
+    expect(container.textContent).not.toContain('usage meter');
   });
 });
 
 describe('Shell navigation', () => {
-  it('renders all four views as pill buttons in the header nav', () => {
+  it('renders all four views as pill buttons in the sidebar nav', () => {
     stubMatchMedia(false);
     renderShell();
-    expect(container.querySelector('header nav')).not.toBeNull();
+    expect(container.querySelector('aside nav')).not.toBeNull();
     for (const label of ['Chat', 'Browse', 'Orders', 'Profile']) {
       const button = navButton(label);
       expect(button.className).toContain('rounded-[var(--radius-full)]');
@@ -162,7 +180,7 @@ describe('Shell navigation', () => {
     expect(visited).toEqual(['browse']);
   });
 
-  it('renders children below the header', () => {
+  it('renders children next to the sidebar', () => {
     stubMatchMedia(false);
     renderShell();
     expect(container.textContent).toContain('child content');
@@ -188,9 +206,9 @@ describe('Shell profile pills', () => {
     stubMatchMedia(false);
     renderShell({ profile: { diet: null, city: 'Mumbai', budget: null } });
     expect(pillTexts()).toEqual(['Mumbai']);
-    const header = container.querySelector('header');
-    expect(header?.textContent).not.toContain('null');
-    expect(header?.textContent).not.toContain('undefined');
+    const aside = container.querySelector('aside');
+    expect(aside?.textContent).not.toContain('null');
+    expect(aside?.textContent).not.toContain('undefined');
   });
 
   it('renders no pills container when every profile field is null', () => {
@@ -208,18 +226,20 @@ describe('Shell profile pills', () => {
 });
 
 describe('Shell responsive nav', () => {
-  it('renders the top nav on desktop and no bottom nav', () => {
+  it('renders the sidebar on desktop, no topbar and no bottom nav', () => {
     stubMatchMedia(false);
     renderShell();
-    expect(container.querySelector('header nav')).not.toBeNull();
+    expect(container.querySelector('aside nav')).not.toBeNull();
+    expect(container.querySelector('header')).toBeNull();
     expect(container.querySelector('.bottom-nav')).toBeNull();
   });
 
-  it('renders the bottom nav on mobile and no top nav', () => {
+  it('renders the bottom nav on mobile and no sidebar', () => {
     stubMatchMedia(true);
     const visited: View[] = [];
     renderShell({ onNavigate: (view) => visited.push(view) });
     expect(container.querySelector('.bottom-nav')).not.toBeNull();
+    expect(container.querySelector('aside')).toBeNull();
     expect(container.querySelector('header nav')).toBeNull();
     click(navButton('Profile'));
     expect(visited).toEqual(['profile']);
