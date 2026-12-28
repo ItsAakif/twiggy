@@ -53,6 +53,19 @@ Response: `{"token": "<jwt>"}`. Use it as `Authorization: Bearer <token>` on eve
 
 Regular accounts also work: `POST /api/auth/signup` then `POST /api/auth/login`.
 
+## Test logins
+
+Three ways in, all verified against the deployed site:
+
+1. **Demo personas on the landing page** ("Skip the signup"): one click
+   mints an eval token and signs straight in. Riya (veg, dairy, Chennai,
+   INR 400), Kabir (jain, Delhi, INR 600), Sana (nonveg, shellfish,
+   Mumbai, INR 1500), Dev (eggetarian, gluten, Pune, INR 350).
+2. **Eval token** (section above): `POST /api/eval/token`, then use the
+   returned bearer token on `/api/*` and `/mcp`.
+3. **Regular account**: `POST /api/auth/signup`, then
+   `POST /api/auth/login`.
+
 ## Architecture
 
 ```text
@@ -221,6 +234,30 @@ written by the runner, never hand-edited):
 | Avg tool calls per intent | 3.05 |
 | Latency p50 / p95 | 4464 ms / 21096 ms |
 | Total cost | $0.076530 |
+
+## AI usage log
+
+- Model: `gemini-3.5-flash-lite`, called through one server-side key
+  (`GEMINI_API_KEY`); no model call happens in the browser.
+- Every call is logged with the provider-reported token counts (never
+  estimated) in `backend/app/agent/usage.py`; the per-day counter lives
+  in the `llm_daily_calls` table and is served by `GET /api/status`
+  (also shown as the sidebar quota meter).
+- Measured cost of the 40-intent eval run: $0.076530 (see Evals above).
+- The free tier cap is 500 calls per day for the key's project and
+  model. All users share this one pool; one chat turn costs 1-3 calls
+  (measured live: a single "hi" turn moved the counter by 2).
+
+## Feature status
+
+| Brief item | Status |
+| --- | --- |
+| M1-M6 core: commerce API, MCP server, agent, guardrails, evals | shipped, verified live |
+| G1 streaming replies with a readable tool-call trace | shipped |
+| G2 preference memory ("your usual from ...?") | shipped (order history in agent state) |
+| G3 live order tracking pushed into the chat | shipped (status frames on the SSE stream) |
+| Bonus: voice input | shipped (speech-to-text composer) |
+| Bonus: Hinglish support | shipped |
 
 ## Tests
 
